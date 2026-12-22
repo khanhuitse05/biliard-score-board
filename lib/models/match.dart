@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'charge.dart';
@@ -168,7 +170,12 @@ class MatchModel {
     return null;
   }
 
+  static String _nameAt(List<String> names, int index) =>
+      index < names.length ? names[index] : 'Player ${index + 1}';
+
+  /// Starts with everyone in [names], topped up to two players.
   factory MatchModel.createDefault({
+    List<String> names = const [],
     int tableRate = 0,
     int pointValue = kDefaultPointValue,
   }) {
@@ -180,28 +187,23 @@ class MatchModel {
       tableRate: tableRate,
       pointValue: pointValue,
       players: [
-        Player(
-          id: 'p1',
-          name: 'Player 1',
-          color: kPlayerColors.isNotEmpty
-              ? kPlayerColors[0]
-              : const Color(0xFF9C27B0),
-          sessions: [PlaySession(checkIn: now)],
-        ),
-        Player(
-          id: 'p2',
-          name: 'Player 2',
-          color: kPlayerColors.length > 1
-              ? kPlayerColors[1]
-              : const Color(0xFF2196F3),
-          sessions: [PlaySession(checkIn: now)],
-        ),
+        for (var i = 0; i < math.max(2, names.length); i++)
+          Player(
+            id: 'p${i + 1}',
+            name: _nameAt(names, i),
+            color: kPlayerColors[i % kPlayerColors.length],
+            sessions: [PlaySession(checkIn: now)],
+          ),
       ],
       rounds: [],
     );
   }
 
-  factory MatchModel.createRaceDefault({int raceTarget = 7}) {
+  /// A race is between two players, so only the first two [names] are used.
+  factory MatchModel.createRaceDefault({
+    List<String> names = const [],
+    int raceTarget = 7,
+  }) {
     final now = DateTime.now();
     return MatchModel(
       id: now.microsecondsSinceEpoch.toString(),
@@ -211,12 +213,12 @@ class MatchModel {
       players: [
         Player(
           id: 'p1',
-          name: 'Player 1',
+          name: _nameAt(names, 0),
           color: const Color(0xFF00E5FF),
         ),
         Player(
           id: 'p2',
-          name: 'Player 2',
+          name: _nameAt(names, 1),
           color: const Color(0xFFFF4081),
         ),
       ],

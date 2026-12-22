@@ -3,11 +3,16 @@ import 'dart:convert';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/default_player.dart';
 import '../models/match.dart';
 import 'match_board_state.dart';
 
 const _storageKey = 'matches';
-const int maxMatchHistory = 20;
+
+/// The saved data as it was before games that could not be read were dropped.
+const _damagedStorageKey = 'matches_damaged';
+const _defaultPlayersKey = 'default_players';
+const int maxMatchHistory = 100;
 
 class MatchBoardCubit extends Cubit<MatchBoardState> {
   MatchBoardCubit() : super(const MatchBoardState(matches: []));
@@ -15,20 +20,24 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_storageKey);
-    List<MatchModel> matches = [];
+    var matches = <MatchModel>[];
     if (raw != null) {
-      final decoded = jsonDecode(raw) as List<dynamic>;
-      matches = decoded
-          .map((e) => MatchModel.fromJson(e as Map<String, dynamic>))
-          .toList();
+      final (:readable, :isDamaged) = _decode(raw);
+      matches = readable;
+      // The next save only holds the readable games.
+      if (isDamaged) await prefs.setString(_damagedStorageKey, raw);
     }
-    // Trim to last 20 matches if needed
     if (matches.length > maxMatchHistory) {
       matches = matches.sublist(matches.length - maxMatchHistory);
       await _save(matches);
     }
+    final defaultPlayers = _decodeDefaultPlayers(
+      prefs.getString(_defaultPlayersKey),
+    );
     if (matches.isEmpty) {
-      final defaultMatch = MatchModel.createDefault();
+      final defaultMatch = MatchModel.createDefault(
+        names: _newGameNames(defaultPlayers),
+      );
       matches = [defaultMatch];
       await _save(matches);
     }
@@ -37,12 +46,60 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
       matches: matches,
       currentMatch: currentMatch,
       loading: false,
+      defaultPlayers: defaultPlayers,
     ));
+  }
+
+  /// Reads every game it can, so one damaged game does not hide the others.
+  static ({List<MatchModel> readable, bool isDamaged}) _decode(String raw) {
+    final List<dynamic> decoded;
+    try {
+      decoded = jsonDecode(raw) as List<dynamic>;
+    } catch (_) {
+      return (readable: [], isDamaged: true);
+    }
+    final readable = <MatchModel>[];
+    for (final game in decoded) {
+      try {
+        readable.add(MatchModel.fromJson(game as Map<String, dynamic>));
+      } catch (_) {
+        // Wrong types throw errors, not exceptions, so catch everything.
+      }
+    }
+    return (
+      readable: readable,
+      isDamaged: readable.length < decoded.length,
+    );
+  }
+
+  static List<DefaultPlayer> _decodeDefaultPlayers(String? raw) {
+    if (raw == null) return initialDefaultPlayers;
+    try {
+      return [
+        for (final player in jsonDecode(raw) as List<dynamic>)
+          DefaultPlayer.fromJson(player as Map<String, dynamic>),
+      ];
+    } catch (_) {
+      return initialDefaultPlayers;
+    }
+  }
+
+  static List<String> _newGameNames(List<DefaultPlayer> players) => [
+    for (final player in players)
+      if (player.inNewGame) player.name,
+  ];
+
+  Future<void> setDefaultPlayers(List<DefaultPlayer> players) async {
+    emit(state.copyWith(defaultPlayers: players));
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _defaultPlayersKey,
+      jsonEncode([for (final player in players) player.toJson()]),
+    );
   }
 
   Future<void> _save(List<MatchModel> matches) async {
     final prefs = await SharedPreferences.getInstance();
-    // Keep only the last 20 matches
     final trimmedMatches = matches.length > maxMatchHistory
         ? matches.sublist(matches.length - maxMatchHistory)
         : matches;
@@ -87,10 +144,12 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
   Future<void> newMatch() {
     // Prices rarely change between games, so carry them over.
     final previous = state.matches.where((m) => !m.isRaceMode);
+    final names = _newGameNames(state.defaultPlayers);
     return _startMatch(
       previous.isEmpty
-          ? MatchModel.createDefault()
+          ? MatchModel.createDefault(names: names)
           : MatchModel.createDefault(
+              names: names,
               tableRate: previous.last.tableRate,
               pointValue: previous.last.pointValue,
             ),
@@ -98,7 +157,12 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
   }
 
   Future<void> newRaceMatch({int raceTarget = 7}) =>
-      _startMatch(MatchModel.createRaceDefault(raceTarget: raceTarget));
+      _startMatch(
+        MatchModel.createRaceDefault(
+          names: _newGameNames(state.defaultPlayers),
+          raceTarget: raceTarget,
+        ),
+      );
 
   Future<void> _startMatch(MatchModel newMatch) async {
     final current = state.currentMatch;

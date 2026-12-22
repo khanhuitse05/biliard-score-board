@@ -6,6 +6,7 @@ A Flutter app for tracking scores during billiard matches. Add players, update s
 
 - **Live score board** — Main match view with player names and current scores. Tap a player's column or swipe up to add (+1), swipe down to subtract (-1), and long-press to edit or remove a player.
 - **Add players** — Add or remove players and assign colors. Supports multiple players per match.
+- **Default names** — Tap the pencil after the suggested names to add, rename, reorder or delete them, and tick who joins every new game.
 - **Rounds** — Scores are grouped by rounds. Start a new round to lock the previous one and keep a clear history.
 - **Round history** — View and edit past round scores from the current match.
 - **Match history** — Open the history screen to see all saved matches. Tap a match to load it and continue or review.

@@ -2,26 +2,18 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 
+import '../cubit/match_board_cubit.dart';
+import '../models/default_player.dart';
 import '../models/match.dart';
 import '../models/play_session.dart';
 import '../models/player.dart';
+import '../screens/default_players_screen.dart';
 import '../utils/format.dart';
 
-/// Default names the user can quick-select when adding/editing a player.
-const defaultPlayerNames = [
-  'Khá',
-  'Damy',
-  'Bino',
-  'Lú',
-  'PKon',
-  'James',
-  'Gảy',
-  'Nát',
-  'Mỹ',
-];
-
+/// Needs a [MatchBoardCubit] above it for the default names.
 class AddPlayerSheet extends StatefulWidget {
   const AddPlayerSheet({
     super.key,
@@ -37,8 +29,13 @@ class AddPlayerSheet extends StatefulWidget {
   final MatchModel match;
   final Player? player;
   final Color Function(int index) colorForIndex;
-  final void Function(MatchModel updated) onSave;
-  final void Function(MatchModel updated)? onRemove;
+
+  /// Applies an edit to the latest version of the match, which may have moved
+  /// on to a new round since this sheet opened.
+  final void Function(MatchModel Function(MatchModel match) edit) onSave;
+
+  /// Removes the player. Null hides the button.
+  final VoidCallback? onRemove;
 
   /// Checks the player in or out, keeping the name typed so far. Null hides
   /// the check in section.
@@ -68,19 +65,28 @@ class _AddPlayerSheetState extends State<AddPlayerSheet> {
 
   bool get _isEdit => widget.player != null;
 
+  /// Whether another player in the match already has this name.
+  bool _isNameTaken(String name) => widget.match.players.any(
+    (p) => p.name == name && p.id != widget.player?.id,
+  );
+
   void _submit() {
     var name = _nameController.text.trim();
     if (name.isEmpty) {
       name = 'Player ${widget.match.players.length + 1}';
-    } else if (name.length > 16) {
-      name = name.substring(0, 16);
+    } else if (name.length > maxPlayerNameLength) {
+      name = name.substring(0, maxPlayerNameLength);
     }
 
     if (_isEdit) {
-      final updatedPlayers = widget.match.players
-          .map((p) => p.id == widget.player!.id ? p.copyWith(name: name) : p)
-          .toList();
-      widget.onSave(widget.match.copyWith(players: updatedPlayers));
+      widget.onSave(
+        (match) => match.copyWith(
+          players: [
+            for (final p in match.players)
+              p.id == widget.player!.id ? p.copyWith(name: name) : p,
+          ],
+        ),
+      );
     } else {
       final now = DateTime.now();
       final newPlayer = Player(
@@ -89,8 +95,9 @@ class _AddPlayerSheetState extends State<AddPlayerSheet> {
         color: widget.colorForIndex(widget.match.players.length),
         sessions: [if (!widget.match.isRaceMode) PlaySession(checkIn: now)],
       );
-      final updatedPlayers = [...widget.match.players, newPlayer];
-      widget.onSave(widget.match.copyWith(players: updatedPlayers));
+      widget.onSave(
+        (match) => match.copyWith(players: [...match.players, newPlayer]),
+      );
     }
     if (mounted) Navigator.of(context).pop();
   }
@@ -156,6 +163,9 @@ class _AddPlayerSheetState extends State<AddPlayerSheet> {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
+    final defaultPlayers = context.select(
+      (MatchBoardCubit cubit) => cubit.state.defaultPlayers,
+    );
     return Padding(
       padding: EdgeInsets.only(
         left: 16,
@@ -181,9 +191,9 @@ class _AddPlayerSheetState extends State<AddPlayerSheet> {
             ],
             TextField(
               controller: _nameController,
-              maxLength: 16,
+              maxLength: maxPlayerNameLength,
               inputFormatters: [
-                LengthLimitingTextInputFormatter(16),
+                LengthLimitingTextInputFormatter(maxPlayerNameLength),
               ],
               decoration: const InputDecoration(
                 labelText: 'Name',
@@ -195,24 +205,28 @@ class _AddPlayerSheetState extends State<AddPlayerSheet> {
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: defaultPlayerNames.map((name) {
-                // Check if this name is already used by another player
-                final isNameTaken = widget.match.players.any(
-                  (p) =>
-                      p.name == name &&
-                      (_isEdit ? p.id != widget.player!.id : true),
-                );
-                return ActionChip(
-                  label: Text(name),
-                  onPressed: isNameTaken
-                      ? null
-                      : () {
-                          HapticFeedback.selectionClick();
-                          _nameController.text = name;
-                          _submit();
-                        },
-                );
-              }).toList(),
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final DefaultPlayer(:name) in defaultPlayers)
+                  ActionChip(
+                    label: Text(name),
+                    onPressed: _isNameTaken(name)
+                        ? null
+                        : () {
+                            HapticFeedback.selectionClick();
+                            _nameController.text = name;
+                            _submit();
+                          },
+                  ),
+                IconButton(
+                  tooltip: 'Edit default names',
+                  icon: const Icon(Icons.edit_rounded),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    DefaultPlayersScreen.open(context);
+                  },
+                ),
+              ],
             ),
             const SizedBox(height: 24),
             Row(
@@ -222,11 +236,7 @@ class _AddPlayerSheetState extends State<AddPlayerSheet> {
                   TextButton(
                     onPressed: () {
                       HapticFeedback.mediumImpact();
-                      final updated = widget.match.copyWith(
-                        players: List.from(widget.match.players)
-                          ..removeWhere((p) => p.id == widget.player!.id),
-                      );
-                      widget.onRemove!(updated);
+                      widget.onRemove!();
                       if (mounted) Navigator.of(context).pop();
                     },
                     style: TextButton.styleFrom(foregroundColor: Colors.red),

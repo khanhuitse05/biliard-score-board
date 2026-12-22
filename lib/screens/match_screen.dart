@@ -127,6 +127,15 @@ class _MatchContentState extends State<_MatchContent>
     context.read<MatchBoardCubit>().updateMatch(updated);
   }
 
+  /// Like [_update], but for sheets and dialogs that can stay open while the
+  /// match moves on.
+  void _edit(
+    BuildContext context,
+    MatchModel Function(MatchModel match) edit,
+  ) {
+    context.read<MatchBoardCubit>().editMatch(match.id, edit);
+  }
+
   void _stopCheering() {
     _cheerTimer?.cancel();
     _cheeringIds = const {};
@@ -399,31 +408,39 @@ class _MatchContentState extends State<_MatchContent>
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => AddPlayerSheet(
-        match: match,
-        player: player,
-        colorForIndex: _colorForIndex,
-        onSave: (updated) => _update(context, updated),
-        onRemove: player != null
-            ? (updated) => _removePlayer(context, player, updated)
-            : null,
-        onTogglePresence: player != null && !ended
-            ? (name) => _togglePresence(context, player.id, name)
-            : null,
-        checkOutBlockedReason: player != null && _isHoldingOpenRound(player.id)
-            ? 'Balance this round first'
-            : null,
+      builder: (ctx) => BlocProvider.value(
+        value: context.read<MatchBoardCubit>(),
+        child: AddPlayerSheet(
+          match: match,
+          player: player,
+          colorForIndex: _colorForIndex,
+          onSave: (edit) => _edit(context, edit),
+          onRemove: player != null
+              ? () => _removePlayer(context, player)
+              : null,
+          onTogglePresence: player != null && !ended
+              ? (name) => _togglePresence(context, player.id, name)
+              : null,
+          checkOutBlockedReason: player != null && _isHoldingOpenRound(player.id)
+              ? 'Balance this round first'
+              : null,
+        ),
       ),
     );
   }
 
-  void _removePlayer(BuildContext context, Player player, MatchModel updated) {
+  void _removePlayer(BuildContext context, Player player) {
     if (match.charges.any((c) => c.playerId == player.id)) {
       // Removing them would silently drop money they still owe.
       showToast(context, '${player.name} has charges. Check out instead.');
       return;
     }
-    _update(context, updated);
+    _edit(
+      context,
+      (match) => match.copyWith(
+        players: match.players.where((p) => p.id != player.id).toList(),
+      ),
+    );
   }
 
   /// True when checking [playerId] out would freeze a score that the

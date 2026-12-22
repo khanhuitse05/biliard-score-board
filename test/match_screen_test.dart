@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:score_board/cubit/match_board_cubit.dart';
 import 'package:score_board/models/play_session.dart';
+import 'package:score_board/models/round.dart';
 import 'package:score_board/screens/match_details_screen.dart';
 import 'package:score_board/screens/match_screen.dart';
 import 'package:score_board/widgets/balance_pill.dart';
@@ -176,6 +177,121 @@ void main() {
     await tester.tap(find.text('Check out'));
     await tester.pumpAndSettle();
     expect(cubit.state.currentMatch!.players.last.isCheckedOut, isTrue);
+    await _finishTimers(tester);
+  });
+
+  group('a round that ends while the player sheet is open stays ended', () {
+    // Balances round 1, opens a sheet, then lets the countdown start round 2.
+    Future<MatchBoardCubit> openSheetAndAdvance(
+      WidgetTester tester,
+      Future<void> Function() openSheet,
+    ) async {
+      final cubit = await _pumpBoard(tester);
+      await tester.tap(_tile(0));
+      await tester.tap(_tile(1), buttons: 2);
+      await tester.pump();
+      await openSheet();
+      expect(cubit.state.currentMatch!.rounds, hasLength(1));
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pump();
+      expect(cubit.state.currentMatch!.rounds, hasLength(2));
+      return cubit;
+    }
+
+    Future<void> openEditSheet(WidgetTester tester) async {
+      await tester.longPress(_tile(1));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    void expectRoundKept(MatchBoardCubit cubit) {
+      final match = cubit.state.currentMatch!;
+      expect(match.rounds.map((r) => r.index), [1, 2]);
+      expect(match.rounds.last.entries, isEmpty);
+      expect(match.scoreFor('p1'), 1);
+    }
+
+    testWidgets('when renaming', (tester) async {
+      final cubit = await openSheetAndAdvance(
+        tester,
+        () => openEditSheet(tester),
+      );
+      await tester.tap(find.text('Bino'));
+      await tester.pump();
+      expectRoundKept(cubit);
+      expect(cubit.state.currentMatch!.players.map((p) => p.name), [
+        'Player 1',
+        'Bino',
+      ]);
+      await _finishTimers(tester);
+    });
+
+    testWidgets('when adding', (tester) async {
+      final cubit = await openSheetAndAdvance(tester, () async {
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.text('Add new player'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      });
+      await tester.tap(find.text('Bino'));
+      await tester.pump();
+      expectRoundKept(cubit);
+      expect(cubit.state.currentMatch!.players.map((p) => p.name), [
+        'Player 1',
+        'Player 2',
+        'Bino',
+      ]);
+      await _finishTimers(tester);
+    });
+
+    testWidgets('when removing', (tester) async {
+      final cubit = await openSheetAndAdvance(
+        tester,
+        () => openEditSheet(tester),
+      );
+      await tester.ensureVisible(find.text('Remove'));
+      await tester.pump();
+      await tester.tap(find.text('Remove'));
+      await tester.pump();
+      expectRoundKept(cubit);
+      expect(cubit.state.currentMatch!.players.map((p) => p.id), ['p1']);
+      await _finishTimers(tester);
+    });
+  });
+
+  testWidgets('resetting a race asks first', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    await cubit.newRaceMatch();
+    final race = cubit.state.currentMatch!;
+    await cubit.updateMatch(
+      race.copyWith(
+        rounds: [
+          RoundModel(
+            index: 1,
+            entries: [RoundEntry(playerId: 'p1', delta: 1)],
+            createdAt: DateTime.now(),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> resetAndAnswer(String answer) async {
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reset match'));
+      await tester.pumpAndSettle();
+      expect(cubit.state.currentMatch!.rounds, hasLength(1));
+      await tester.tap(find.text(answer));
+      await tester.pumpAndSettle();
+    }
+
+    await resetAndAnswer('Cancel');
+    expect(cubit.state.currentMatch!.rounds, hasLength(1));
+    await resetAndAnswer('Reset');
+    expect(cubit.state.currentMatch!.rounds, isEmpty);
     await _finishTimers(tester);
   });
 

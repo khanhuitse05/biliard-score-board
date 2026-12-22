@@ -15,6 +15,7 @@ import 'lock_toast.dart';
 import 'new_game_dialog.dart';
 import 'options_sheet.dart';
 import 'race_target_dialog.dart';
+import 'reset_match_dialog.dart';
 
 class RaceMatchContent extends StatefulWidget {
   const RaceMatchContent({
@@ -211,7 +212,10 @@ class _RaceMatchContentState extends State<RaceMatchContent> {
     }
   }
 
-  void _rematch(BuildContext context) {
+  Future<void> _resetMatch(BuildContext context) async {
+    final confirmed = await ResetMatchDialog.show(context);
+    if (confirmed != true || !context.mounted) return;
+
     _isLocked = false;
     _isCountingDown = false;
     _countdownResetTrigger++;
@@ -271,11 +275,15 @@ class _RaceMatchContentState extends State<RaceMatchContent> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => AddPlayerSheet(
-        match: match,
-        player: player,
-        colorForIndex: (_) => player.color,
-        onSave: (updated) => _update(context, updated),
+      builder: (ctx) => BlocProvider.value(
+        value: context.read<MatchBoardCubit>(),
+        child: AddPlayerSheet(
+          match: match,
+          player: player,
+          colorForIndex: (_) => player.color,
+          onSave: (edit) =>
+              context.read<MatchBoardCubit>().editMatch(match.id, edit),
+        ),
       ),
     );
   }
@@ -287,7 +295,7 @@ class _RaceMatchContentState extends State<RaceMatchContent> {
       builder: (ctx) => OptionsSheet(
         isRaceMode: true,
         onAddPlayer: () {},
-        onResetMatch: () => _rematch(context),
+        onResetMatch: () => _resetMatch(context),
         onNewGame: () => _startNewGame(context),
         onShowHistory: widget.onOpenHistory,
       ),
