@@ -4,6 +4,7 @@ require 'fastlane'
 require 'spaceship'
 require 'dotenv'
 require 'fileutils'
+require 'tempfile'
 
 # --------------------------------------------------
 # Helper Methods
@@ -26,6 +27,9 @@ end
 # Load ENV
 # --------------------------------------------------
 Dotenv.load(File.join(__dir__, ".env"))
+# The App Store Connect API key is set up with the build lanes
+IOS_FASTLANE_DIR = File.expand_path("../ios/fastlane", __dir__)
+Dotenv.load(File.join(IOS_FASTLANE_DIR, ".env"))
 
 # Note: FASTLANE_TEAM_ID and FASTLANE_ITC_TEAM_ID are optional.
 # If not set in .env, you can manually select the team when running the script.
@@ -72,7 +76,7 @@ root_files = {
   "primary_category.txt"  => config["primaryCategory"],
   "secondary_category.txt"=> config["secondaryCategory"],
   "version.txt"           => version_number,
-  "copyright.txt"         => "#{Time.now.year} Erin Living Co."
+  "copyright.txt"         => config["copyright"]
 }
 
 # Write localized (per-locale) files
@@ -131,7 +135,8 @@ puts "\n📝 Verifying metadata files…"
 
 # Verify required metadata files exist
 # https://docs.fastlane.tools/actions/deliver/
-required_metadata_files = metadata_files.keys
+# Apple does not require these two
+required_metadata_files = metadata_files.keys - ["marketing_url.txt", "promotional_text.txt"]
 required_root_files = root_files.keys
 missing_files = []
 
@@ -183,7 +188,23 @@ end
 # --------------------------------------------------
 
 puts "\n🔐 Logging into App Store Connect…"
-Spaceship::ConnectAPI.login
+issuer_id = ENV["APP_STORE_CONNECT_ISSUER_ID"].to_s.strip
+api_key_file = nil
+if issuer_id.empty?
+  # Asks for the Apple ID password and a 2FA code
+  Spaceship::ConnectAPI.login
+else
+  key_id = ENV.fetch("APP_STORE_CONNECT_KEY_ID")
+  key_path = File.expand_path(ENV.fetch("APP_STORE_CONNECT_KEY_FILEPATH"), IOS_FASTLANE_DIR)
+  Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.create(
+    key_id: key_id, issuer_id: issuer_id, filepath: key_path
+  )
+  # deliver reads the key from a JSON file. Only the owner can read this one,
+  # and Ruby deletes it when the script ends.
+  api_key_file = Tempfile.new(["asc_api_key", ".json"])
+  api_key_file.write(JSON.generate(key_id: key_id, issuer_id: issuer_id, key: File.read(key_path), in_house: false))
+  api_key_file.flush
+end
 
 app = Spaceship::ConnectAPI::App.find(bundle_id)
 
@@ -211,6 +232,10 @@ deliver_command = [
   "--skip_binary_upload", "true",
   # "--force", "true",
 ]
+if api_key_file
+  # In-app purchases cannot be checked with an API key
+  deliver_command += ["--api_key_path", api_key_file.path, "--precheck_include_in_app_purchases", "false"]
+end
 
 unless system(*deliver_command)
   puts "❌ ERROR: Failed to upload metadata to App Store Connect!"

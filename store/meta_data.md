@@ -66,14 +66,19 @@ Use the files in `store/screenshot/`, in the order of their numbers:
 | `iphone-6.9/` | App Store, 6.9" iPhone | 2868 × 1320 |
 | `ipad-13/` | App Store, 13" iPad | 2752 × 2064 |
 | `android-phone/` | Google Play, phone | 1920 × 1080 |
+| `iphone-duo/inner/` | App Store, iPhone Duo open | 2853 × 2007 |
+| `iphone-duo/outer/` | App Store, iPhone Duo folded | 2034 × 1398 |
+| `android-foldable/` | Google Play, foldable | 4:3 2688 × 2016, 1:1 2106 × 2106, 10:16 1260 × 2016 |
 
 | Order | File | What it shows |
 |-------|------|---------------|
 | 1 | `01-score.png` | Đánh Đền board with four players |
 | 2 | `02-race.png` | Race between two players |
 | 3 | `03-bill.png` | Bill for each player |
-| 4 | `04-chart.png` (iPad: `04-history.png`) | Score chart (iPad: past games) |
+| 4 | `04-chart.png` (not on iPad) | Score chart |
 | 5 | `05-leaderboard.png` | Leaderboard |
+
+The foldable folders have their own numbering. Google Play needs at least one foldable screenshot in each of 4:3, 1:1 and 10:16. The fastlane scripts do not upload the foldable folders; add those by hand.
 
 **Google Play feature graphic (1024 × 500):** `store/feature-graphic.png`
 
