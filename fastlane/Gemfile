@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 source "https://rubygems.org"
 
-gem "fastlane"
+# Older versions do not know the 6.9" iPhone and 13" iPad screenshot sizes
+gem "fastlane", ">= 2.231.1"
 gem "dotenv"
 gem "google-apis-androidpublisher_v3"

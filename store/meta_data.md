@@ -59,16 +59,23 @@ billiard,pool,snooker,scoreboard,score keeper,round tracker,8 ball,9 ball,carom,
 
 ## Screenshots
 
-Use the files in `store/screenshot/`:
+Use the files in `store/screenshot/`, in the order of their numbers:
+
+| Folder | Store | Size |
+|--------|-------|------|
+| `iphone-6.9/` | App Store, 6.9" iPhone | 2868 × 1320 |
+| `ipad-13/` | App Store, 13" iPad | 2752 × 2064 |
+| `android-phone/` | Google Play, phone | 1920 × 1080 |
 
 | Order | File | What it shows |
 |-------|------|---------------|
-| 1 | `01 - score.png` | Main scoreboard with player columns and scores |
-| 2 | `02 - log.png` | Round history / match log |
-| 3 | `03 menu.png` | Options menu |
+| 1 | `01-score.png` | Đánh Đền board with four players |
+| 2 | `02-race.png` | Race between two players |
+| 3 | `03-bill.png` | Bill for each player |
+| 4 | `04-chart.png` (iPad: `04-history.png`) | Score chart (iPad: past games) |
+| 5 | `05-leaderboard.png` | Leaderboard |
 
-*For iOS: requires 6.5" (iPhone) and 12.9" (iPad) sizes.  
-For Android: 16:9 or 9:16 at least 320px wide in PNG/JPEG.*
+**Google Play feature graphic (1024 × 500):** `store/feature-graphic.png`
 
 ---
 

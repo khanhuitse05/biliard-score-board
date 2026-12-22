@@ -162,34 +162,20 @@ end
 
 FileUtils.mkdir_p(screenshots_path) unless Dir.exist?(screenshots_path)
 
-# copy images from input/images/6.5inch/ and input/images/6.9inch/ to metadata_ios/screenshots/{primary_language}/
-screenshots_65inch_source = File.join(__dir__, "input/images/6.5inch")
-screenshots_69inch_source = File.join(__dir__, "input/images/6.9inch")
-
-# Process 6.5inch screenshots
-if Dir.exist?(screenshots_65inch_source)
-  Dir.glob(File.join(screenshots_65inch_source, "*")).each do |screenshot_file|
-    if File.file?(screenshot_file)
-      filename = File.basename(screenshot_file)
-      dest_file = File.join(screenshots_path, "65#{filename}")
-      FileUtils.cp(screenshot_file, dest_file)
-    end
+# Copy screenshots from store/screenshot/. App Store Connect scales these two
+# sizes down for smaller devices.
+store_screenshots_dir = File.expand_path("../store/screenshot", __dir__)
+["iphone-6.9", "ipad-13"].each do |device|
+  files = Dir.glob(File.join(store_screenshots_dir, device, "*.png")).sort
+  if files.empty?
+    # The upload replaces everything in the listing, so never send half a set.
+    puts "❌ ERROR: No screenshots found in store/screenshot/#{device}"
+    exit 1
   end
-else
-  puts "⚠️  Warning: #{screenshots_65inch_source} directory not found, skipping 6.5inch screenshots"
-end
-
-# Process 6.9inch screenshots
-if Dir.exist?(screenshots_69inch_source)
-  Dir.glob(File.join(screenshots_69inch_source, "*")).each do |screenshot_file|
-    if File.file?(screenshot_file)
-      filename = File.basename(screenshot_file)
-      dest_file = File.join(screenshots_path, "69#{filename}")
-      FileUtils.cp(screenshot_file, dest_file)
-    end
+  files.each do |file|
+    FileUtils.cp(file, File.join(screenshots_path, "#{device}-#{File.basename(file)}"))
   end
-else
-  puts "⚠️  Warning: #{screenshots_69inch_source} directory not found, skipping 6.9inch screenshots"
+  puts "✔ #{files.size} screenshots for #{device}"
 end
 
 # --------------------------------------------------
@@ -220,6 +206,7 @@ deliver_command = [
   "--app_identifier", bundle_id,
   "--metadata_path", File.expand_path(metadata_dir),
   "--screenshots_path", File.expand_path(screenshots_dir),
+  "--overwrite_screenshots", "true",
   "--screenshot_processing_timeout", "60",
   "--skip_binary_upload", "true",
   # "--force", "true",

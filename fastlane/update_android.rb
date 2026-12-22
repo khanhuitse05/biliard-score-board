@@ -149,9 +149,10 @@ Dir.mkdir(images_dir) unless Dir.exist?(images_dir)
 phone_screenshots_dir = File.join(metadata_lang_path, "images", "phoneScreenshots")
 Dir.mkdir(phone_screenshots_dir) unless Dir.exist?(phone_screenshots_dir)
 
-# copy images from input/images/ to metadata_android/{primary_language}/images/
-icon_source = File.join(__dir__, "input/images/icon.png")
-feature_graphic_source = File.join(__dir__, "input/images/featureGraphic.png")
+# copy images from store/ to metadata_android/{primary_language}/images/
+store_dir = File.expand_path("../store", __dir__)
+icon_source = File.join(store_dir, "icon-512.png")
+feature_graphic_source = File.join(store_dir, "feature-graphic.png")
 
 if File.exist?(icon_source)
   FileUtils.cp(icon_source, File.join(images_dir, "icon.png"))
@@ -165,15 +166,16 @@ else
   puts "⚠️  Warning: #{feature_graphic_source} not found, skipping featureGraphic.png"
 end
 
-# copy images from input/images/screenshots/ to metadata_android/{primary_language}/phoneScreenshots/
-screenshots_source = File.join(__dir__, "input/images/6.5inch")
-if Dir.exist?(screenshots_source)
-  Dir.glob(File.join(screenshots_source, "*")).each do |screenshot_file|
-    FileUtils.cp(screenshot_file, phone_screenshots_dir) if File.file?(screenshot_file)
-  end
-else
-  puts "⚠️  Warning: #{screenshots_source} directory not found, skipping screenshots"
+# copy screenshots from store/screenshot/android-phone/ to metadata_android/{primary_language}/phoneScreenshots/
+screenshots = Dir.glob(File.join(store_dir, "screenshot/android-phone/*.png")).sort
+if screenshots.empty?
+  puts "❌ ERROR: No screenshots found in store/screenshot/android-phone"
+  exit 1
 end
+# Images left from an earlier run would be uploaded too
+FileUtils.rm_f(Dir.glob(File.join(phone_screenshots_dir, "*")))
+FileUtils.cp(screenshots, phone_screenshots_dir)
+puts "✔ #{screenshots.size} phone screenshots"
 
 # --------------------------------------------------
 # 3. Upload metadata, images and screenshots using supply
