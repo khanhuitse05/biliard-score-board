@@ -36,6 +36,8 @@ MatchModel _match(
     RoundModel(
       index: 1,
       createdAt: _start,
+      // The clock stops at the last score.
+      changedAt: scores.isEmpty ? null : _at(60),
       entries: [
         for (final e in scores.entries)
           RoundEntry(playerId: e.key, delta: e.value),

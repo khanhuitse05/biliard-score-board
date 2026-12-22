@@ -15,35 +15,9 @@ import '../utils/widget_image.dart';
 import '../widgets/charges_view.dart';
 import '../widgets/end_game_dialogs.dart';
 import '../widgets/lock_toast.dart';
-import '../widgets/player_label.dart';
 import '../widgets/score_chart.dart';
 
-const _background = Color(0xFF130E2A);
-const _card = Color(0xFF1D1638);
-const _red = Color(0xFFFF6B6B);
-const _green = Color(0xFF69F0AE);
-
-final _theme = ThemeData(
-  colorScheme: ColorScheme.fromSeed(
-    seedColor: const Color(0xFF00E5FF),
-    brightness: Brightness.dark,
-    surface: _background,
-  ),
-  fontFamily: 'Audiowide',
-  scaffoldBackgroundColor: _background,
-  bottomSheetTheme: const BottomSheetThemeData(backgroundColor: _card),
-  dialogTheme: const DialogThemeData(backgroundColor: _card),
-  chipTheme: ChipThemeData(
-    color: WidgetStatePropertyAll(Colors.white.withValues(alpha: 0.06)),
-    side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
-  ),
-  appBarTheme: const AppBarTheme(
-    backgroundColor: _background,
-    scrolledUnderElevation: 0,
-  ),
-);
-
-/// Charges, score chart and player stats of one Đánh Đền match.
+/// The bill and score chart of one Đánh Đền match.
 class MatchDetailsScreen extends StatefulWidget {
   const MatchDetailsScreen({super.key, required this.matchId});
 
@@ -67,7 +41,7 @@ class MatchDetailsScreen extends StatefulWidget {
 
 class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
   /// Shared by every figure on the screen, so that they agree. Moves on now
-  /// and then because play time and the table fee grow during a match.
+  /// and then because play time grows until the first score.
   DateTime _now = DateTime.now();
   late final Timer _clock;
 
@@ -103,10 +77,12 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
   }
 
   Future<void> _endGame(BuildContext context, MatchModel match) async {
+    if (warnIfUnbalanced(context, match)) return;
     final now = DateTime.now();
     final confirmed = await confirmEndGame(
       context,
-      playTime: match.durationAt(now),
+      // Ending it by hand counts the time since the last score too.
+      playTime: match.ended(now).durationAt(now),
       scoresBalanced: Bill.of(match, now: now).pointsBalanced,
     );
     if (!confirmed || !mounted) return;
@@ -138,7 +114,7 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
       final png = await renderWidgetToPng(
         context,
         // Ended in the picture only, so it shows a time instead of "now".
-        _DetailsImage(match: match.ended(_now)),
+        _DetailsImage(match: match.autoEnded(_now)),
         width: 760,
       );
       final date = DateFormat('yyyy-MM-dd-HHmm').format(_now);
@@ -155,31 +131,42 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
   }
 
   Widget _buildScreen(BuildContext context, MatchModel match) {
-    return Theme(
-      data: _theme,
-      // Below the theme, so that the dialogs pick it up.
-      child: Builder(
-        builder: (context) => Scaffold(
-          appBar: AppBar(
-            title: const Text('Game details'),
-            actions: [
-              ..._buildActions(context, match),
-              const SizedBox(width: 8),
-            ],
-          ),
-          body: SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-              child: _DetailsSections(match: match, now: _now, onChange: _edit),
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Game details',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 18),
             ),
-          ),
+            Text(
+              _whenPlayed(match, _now),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+        actions: [..._buildActions(context, match), const SizedBox(width: 8)],
+      ),
+      body: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          child: _DetailsSections(match: match, now: _now, onChange: _edit),
         ),
       ),
     );
   }
 
   List<Widget> _buildActions(BuildContext context, MatchModel match) {
+    final colors = Theme.of(context).colorScheme;
     final isWide = MediaQuery.sizeOf(context).width >= 600;
     final onSave = _isSaving ? null : () => _saveImage(context, match);
     const saveIcon = Icon(Icons.save_alt_rounded, size: 20);
@@ -193,26 +180,36 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
       else
         IconButton(
           tooltip: 'Save image',
-          color: Theme.of(context).colorScheme.primary,
+          color: colors.primary,
           onPressed: onSave,
           icon: saveIcon,
         ),
       if (match.endedAt == null)
         TextButton.icon(
           onPressed: () => _endGame(context, match),
-          style: TextButton.styleFrom(foregroundColor: _red),
+          style: TextButton.styleFrom(foregroundColor: colors.error),
           icon: const Icon(Icons.stop_circle_outlined, size: 20),
           label: Text(isWide ? 'End game' : 'End'),
         )
       else
         TextButton.icon(
           onPressed: () => _resumeGame(context, match),
-          style: TextButton.styleFrom(foregroundColor: _green),
           icon: const Icon(Icons.play_circle_outline_rounded, size: 20),
           label: Text(isWide ? 'Resume game' : 'Resume'),
         ),
     ];
   }
+}
+
+/// Date, start and end time, and time played, such as
+/// `22 Dec 2026, 19:00 – 21:15 (2h 15m)`.
+String _whenPlayed(MatchModel match, DateTime now) {
+  final time = DateFormat('HH:mm');
+  final started = match.createdAt.toLocal();
+  final end = (match.effectiveEndTime ?? match.lastPlayedAt)?.toLocal();
+  return '${DateFormat('d MMM yyyy').format(started)}, '
+      '${time.format(started)} – ${end == null ? 'now' : time.format(end)} '
+      '(${formatPlayTime(match.durationAt(now))})';
 }
 
 /// The details as they look in the saved image: nothing to tap, and a heading
@@ -225,50 +222,40 @@ class _DetailsImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final time = DateFormat('HH:mm');
+    final colors = Theme.of(context).colorScheme;
     final end = match.endedAt!;
-    final started = match.createdAt.toLocal();
-    return Theme(
-      data: _theme,
-      child: MediaQuery.withNoTextScaling(
-        child: Material(
-          color: _background,
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 14,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  spacing: 12,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        match.gameMode.displayName,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 22,
-                        ),
-                      ),
+    return MediaQuery.withNoTextScaling(
+      child: Material(
+        color: colors.surface,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                spacing: 12,
+                children: [
+                  Expanded(
+                    child: Text(
+                      match.gameMode.displayName,
+                      style: const TextStyle(fontSize: 22),
                     ),
-                    Text(
-                      '${DateFormat('d MMM yyyy').format(started)}   '
-                      '${time.format(started)} – '
-                      '${time.format(end.toLocal())}   '
-                      '${formatPlayTime(match.durationAt(end))}',
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 13,
-                      ),
+                  ),
+                  Text(
+                    _whenPlayed(match, end),
+                    style: TextStyle(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 13,
                     ),
-                  ],
-                ),
-                _DetailsSections(match: match, now: end),
-              ],
-            ),
+                  ),
+                ],
+              ),
+              _DetailsSections(match: match, now: end),
+            ],
           ),
         ),
       ),
@@ -294,67 +281,32 @@ class _DetailsSections extends StatelessWidget {
     final analytics = MatchAnalytics.of(match, now: now);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 14,
       children: [
-        _Section(
-          title: 'Charges',
-          child: ChargesView(
-            match: match,
-            bill: Bill.of(match, now: now),
-            onChange: onChange,
-          ),
+        ChargesView(
+          match: match,
+          bill: Bill.of(match, now: now),
+          onChange: onChange,
         ),
-        _Section(
-          title: 'Score over time',
-          child: analytics.points.isEmpty
-              ? const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 40),
-                  child: Text(
-                    'The chart starts after the first round.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white70),
-                  ),
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 12,
-                  children: [
-                    ScoreChart(analytics: analytics, surface: _card),
-                    const _ChartKey(),
-                  ],
-                ),
-        ),
-        _Section(
-          title: 'Player stats',
-          child: _StatsTable(analytics: analytics),
-        ),
-      ],
-    );
-  }
-}
-
-class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.child});
-
-  final String title;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-      decoration: BoxDecoration(
-        color: _card,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
-          Text(title, style: const TextStyle(color: Colors.white, fontSize: 16)),
-          child,
+        const SizedBox(height: 28),
+        const Text('Score over time', style: TextStyle(fontSize: 18)),
+        const SizedBox(height: 12),
+        if (analytics.points.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Text(
+              'The chart starts after the first round.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          )
+        else ...[
+          ScoreChart(analytics: analytics),
+          const SizedBox(height: 12),
+          const _ChartKey(),
         ],
-      ),
+      ],
     );
   }
 }
@@ -365,12 +317,13 @@ class _ChartKey extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.onSurfaceVariant;
     Widget item(Widget mark, String label) => Row(
       mainAxisSize: MainAxisSize.min,
       spacing: 6,
       children: [
         mark,
-        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11)),
+        Text(label, style: TextStyle(color: color, fontSize: 11)),
       ],
     );
     Widget dot({required bool filled}) => Container(
@@ -378,11 +331,11 @@ class _ChartKey extends StatelessWidget {
       height: 9,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: filled ? Colors.white70 : null,
-        border: Border.all(color: Colors.white70, width: 2),
+        color: filled ? color : null,
+        border: Border.all(color: color, width: 2),
       ),
     );
-    Widget dash() => Container(width: 5, height: 2, color: Colors.white70);
+    Widget dash() => Container(width: 5, height: 2, color: color);
 
     return Wrap(
       spacing: 18,
@@ -395,100 +348,6 @@ class _ChartKey extends StatelessWidget {
           'Away',
         ),
       ],
-    );
-  }
-}
-
-class _StatsTable extends StatelessWidget {
-  const _StatsTable({required this.analytics});
-
-  final MatchAnalytics analytics;
-
-  /// Check in and check out times, with one line per visit.
-  String _visits(PlayerStats stats) {
-    final format = DateFormat('HH:mm');
-    final openEnd = analytics.isOver ? analytics.end : null;
-    return [
-      for (final s in stats.player.sessions)
-        [
-          format.format(s.checkIn.toLocal()),
-          switch (s.checkOut ?? openEnd) {
-            final end? => format.format(end.toLocal()),
-            null => 'now',
-          },
-        ].join(' – '),
-    ].join('\n');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ranked = [...analytics.stats]
-      ..sort((a, b) => b.score.compareTo(a.score));
-    const headers = [
-      'Score',
-      'Time',
-      'In – out',
-      'Best',
-      'Worst',
-      'Streak',
-      'Per hour',
-    ];
-
-    Widget cell(String text, {Color color = Colors.white, double size = 13}) =>
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Text(
-            text,
-            textAlign: TextAlign.right,
-            style: TextStyle(color: color, fontSize: size),
-          ),
-        );
-
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: SizedBox(
-          width: constraints.maxWidth < 640 ? 640 : constraints.maxWidth,
-          child: Table(
-            columnWidths: const {
-              0: FlexColumnWidth(2),
-              3: FlexColumnWidth(1.8),
-            },
-            defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-            border: TableBorder(
-              horizontalInside: BorderSide(
-                color: Colors.white.withValues(alpha: 0.08),
-              ),
-            ),
-            children: [
-              TableRow(
-                children: [
-                  const SizedBox.shrink(),
-                  for (final h in headers)
-                    cell(h, color: Colors.white70, size: 11),
-                ],
-              ),
-              for (final s in ranked)
-                TableRow(
-                  children: [
-                    PlayerLabel(player: s.player),
-                    cell('${s.score}'),
-                    cell(formatPlayTime(s.playTime)),
-                    cell(_visits(s), size: 12),
-                    cell(formatDelta(s.bestRound)),
-                    cell(formatDelta(s.worstRound)),
-                    cell('${s.longestWinStreak}'),
-                    cell(
-                      s.scorePerHour == null
-                          ? '–'
-                          : formatDelta(s.scorePerHour!.round()),
-                    ),
-                  ],
-                ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

@@ -16,43 +16,17 @@ class RoundPoint {
   final Map<String, int> deltas;
 }
 
-class PlayerStats {
-  const PlayerStats({
-    required this.player,
-    required this.score,
-    required this.playTime,
-    required this.bestRound,
-    required this.worstRound,
-    required this.longestWinStreak,
-  });
-
-  final Player player;
-  final int score;
-  final Duration playTime;
-  final int bestRound;
-  final int worstRound;
-  final int longestWinStreak;
-
-  /// Points per hour at the table, or null when the time played is too short
-  /// for the rate to mean anything.
-  double? get scorePerHour => playTime < const Duration(minutes: 10)
-      ? null
-      : score / (playTime.inSeconds / Duration.secondsPerHour);
-}
-
-/// Figures derived from a Đánh Đền match.
+/// How the scores of a Đánh Đền match moved over time.
 class MatchAnalytics {
   const MatchAnalytics._({
     required this.start,
     required this.end,
-    required this.isOver,
     required this.points,
-    required this.stats,
+    required this.players,
   });
 
   factory MatchAnalytics.of(MatchModel match, {DateTime? now}) {
-    final clock = now ?? DateTime.now();
-    final matchEnd = match.effectiveEndTime ?? clock;
+    final matchEnd = match.clockAt(now ?? DateTime.now());
     final players = match.players;
 
     final points = <RoundPoint>[];
@@ -83,52 +57,13 @@ class MatchAnalytics {
     return MatchAnalytics._(
       start: match.createdAt,
       end: end,
-      isOver: match.effectiveEndTime != null,
       points: points,
-      stats: [for (final p in players) _statsFor(p, match, points, clock)],
+      players: players,
     );
   }
 
   final DateTime start;
   final DateTime end;
-
-  /// Whether the match has ended, as opposed to still being played.
-  final bool isOver;
   final List<RoundPoint> points;
-  final List<PlayerStats> stats;
-
-  static PlayerStats _statsFor(
-    Player player,
-    MatchModel match,
-    List<RoundPoint> points,
-    DateTime now,
-  ) {
-    var best = 0, worst = 0, streak = 0, longest = 0;
-    for (final point in points) {
-      final delta = point.deltas[player.id]!;
-      if (delta == 0 && !_wasPresent(player, point.time)) continue;
-      if (delta > best) best = delta;
-      if (delta < worst) worst = delta;
-      if (delta > 0) {
-        streak++;
-        if (streak > longest) longest = streak;
-      } else {
-        streak = 0;
-      }
-    }
-    return PlayerStats(
-      player: player,
-      score: match.scoreFor(player.id),
-      playTime: match.playTimeFor(player, now: now),
-      bestRound: best,
-      worstRound: worst,
-      longestWinStreak: longest,
-    );
-  }
-
-  static bool _wasPresent(Player player, DateTime time) => player.sessions.any(
-    (s) =>
-        !s.checkIn.isAfter(time) &&
-        (s.checkOut == null || !s.checkOut!.isBefore(time)),
-  );
+  final List<Player> players;
 }

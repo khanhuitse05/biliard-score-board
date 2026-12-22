@@ -56,6 +56,7 @@ class MatchModel {
   /// Items players owe besides the table, oldest first.
   final List<Charge> charges;
 
+  /// When the match ended for certain, or null while it can still go on.
   DateTime? get effectiveEndTime {
     if (endedAt != null) return endedAt;
     if (raceWinner != null && rounds.isNotEmpty) {
@@ -72,9 +73,31 @@ class MatchModel {
     return null;
   }
 
+  /// When a score last changed or, if that was later, a player last checked in
+  /// or out. Null before the first score.
+  DateTime? get lastPlayedAt {
+    final index = rounds.lastIndexWhere(
+      (r) => r.changedAt != null || r.entries.any((e) => e.delta != 0),
+    );
+    if (index < 0) return null;
+    final round = rounds[index];
+    return [
+      // Without a time of its own, a round ended when the next one was opened.
+      round.changedAt ??
+          (index + 1 < rounds.length ? rounds[index + 1] : round).createdAt,
+      for (final p in players)
+        for (final s in p.sessions) s.checkOut ?? s.checkIn,
+    ].reduce((a, b) => a.isAfter(b) ? a : b);
+  }
+
+  /// Where the clock stands at [now]. Nobody has to end a Đánh Đền match for
+  /// its clock to stop: it only counts up to when it was last played.
+  DateTime clockAt(DateTime now) =>
+      effectiveEndTime ?? (isRaceMode ? null : lastPlayedAt) ?? now;
+
   /// How long [player] has been at the table, breaks excluded.
   Duration playTimeFor(Player player, {DateTime? now}) =>
-      _unionOf(player.sessions, effectiveEndTime ?? now ?? DateTime.now());
+      _unionOf(player.sessions, clockAt(now ?? DateTime.now()));
 
   /// Time during which at least one of the [sessions] was running.
   static Duration _unionOf(List<PlaySession> sessions, DateTime openEnd) {
@@ -115,6 +138,9 @@ class MatchModel {
       ? this
       : copyWith(endedAt: effectiveEndTime ?? now);
 
+  /// Ends a match that nobody ended, at the time it was last played.
+  MatchModel autoEnded(DateTime now) => ended(lastPlayedAt ?? now);
+
   /// Reopens an ended match, so play can continue from [now].
   ///
   /// The time since it ended is a break for everyone still checked in, unless
@@ -134,16 +160,15 @@ class MatchModel {
 
   Duration get duration => durationAt(DateTime.now());
 
-  /// Length of the match, with [now] as its end while it is still running.
+  /// Length of the match up to [clockAt] the time [now].
   Duration durationAt(DateTime now) {
     if (!isRaceMode) {
       return _unionOf(
         [for (final p in players) ...p.sessions],
-        effectiveEndTime ?? now,
+        clockAt(now),
       );
     }
-    final end = effectiveEndTime ?? now;
-    final d = end.difference(createdAt);
+    final d = clockAt(now).difference(createdAt);
     return d.isNegative ? Duration.zero : d;
   }
 
@@ -355,6 +380,10 @@ class MatchModel {
 
   RoundModel? get currentRound =>
       rounds.isEmpty ? null : rounds.last;
+
+  /// Whether the open round still has to add up to 0. A race never has to.
+  bool get isRoundUnbalanced =>
+      !isRaceMode && (currentRound?.roundTotal ?? 0) != 0;
 
   MatchModel ensureCurrentRound() {
     if (currentRound != null) return this;

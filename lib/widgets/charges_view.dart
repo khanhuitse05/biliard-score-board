@@ -12,7 +12,8 @@ import 'player_label.dart';
 const _commonTableRates = [500, 1000, 2000, 4000, 6000, 8000, 10000];
 const _commonPointValues = [100, 200, 500, 1000, 2000, 5000, 10000];
 
-/// The bill of a match: table fee, point value, every player's items, and totals.
+/// The bill of a match: one line per player, with what they gain or owe from
+/// the table, the points and any extras.
 class ChargesView extends StatelessWidget {
   const ChargesView({
     super.key,
@@ -78,211 +79,335 @@ class ChargesView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final divider = Divider(
-      height: 24,
-      color: Colors.white.withValues(alpha: 0.08),
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (!_isReadOnly || match.tableRate > 0) ...[
-          _buildTableFee(context),
-          divider,
-        ],
-        if (!_isReadOnly || match.pointValue > 0) ...[
-          _buildPointValue(context),
-          divider,
-        ],
-        for (final player in bill.players) ...[
-          _buildPlayer(context, player),
-          divider,
-        ],
-        Row(
+    final colors = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= 560;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Expanded(
-              child: Text(
-                'Total',
-                style: TextStyle(color: Colors.white, fontSize: 16),
+            _buildHeader(context, isWide: isWide),
+            for (final entry in bill.players) ...[
+              Divider(height: 1, color: colors.outlineVariant),
+              _buildPlayer(context, entry, isWide: isWide),
+            ],
+            Divider(height: 1, color: colors.outline),
+            _buildTotal(isWide: isWide),
+            if (match.pointValue > 0 && !bill.pointsBalanced)
+              const Text(
+                'Scores do not add up to 0 yet, so amounts may change',
+                style: TextStyle(color: Color(0xFF8A5A00), fontSize: 12),
               ),
-            ),
-            Text(
-              formatMoney(bill.total),
-              style: const TextStyle(color: Colors.white, fontSize: 22),
-            ),
           ],
+        );
+      },
+    );
+  }
+
+  Widget _buildHeader(BuildContext context, {required bool isWide}) {
+    final style = TextStyle(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      fontSize: 12,
+    );
+    return _BillRow(
+      name: const SizedBox.shrink(),
+      table: _PriceHeader(
+        title: 'Table',
+        price: match.tableRate > 0 ? formatMoney(bill.tableFee) : null,
+        editTooltip: 'Edit price per hour',
+        onEdit: _isReadOnly ? null : () => _editRate(context),
+      ),
+      points: _PriceHeader(
+        title: 'Points',
+        price: match.pointValue > 0
+            ? '${formatMoney(match.pointValue)}/point'
+            : null,
+        editTooltip: 'Edit point value',
+        onEdit: _isReadOnly ? null : () => _editPointValue(context),
+      ),
+      extras: isWide ? Text('Extras', style: style) : null,
+      result: Text('Result', style: style),
+    );
+  }
+
+  Widget _buildPlayer(
+    BuildContext context,
+    PlayerBill entry, {
+    required bool isWide,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    final extras = _buildExtras(context, entry);
+    final row = _BillRow(
+      name: PlayerLabel(player: entry.player, fontSize: 16),
+      table: _Amount(
+        money: match.tableRate > 0 ? formatMoneyDelta(-entry.tableShare) : null,
+        source: formatPlayTime(entry.playTime),
+      ),
+      points: _Amount(
+        money: match.pointValue > 0
+            ? formatMoneyDelta(-entry.pointsCost)
+            : null,
+        source: formatDelta(entry.score),
+      ),
+      extras: isWide ? extras : null,
+      result: Text(
+        formatMoneyDelta(-entry.total),
+        semanticsLabel: entry.total < 0
+            ? 'Gets ${formatMoney(-entry.total)}'
+            : 'Pays ${formatMoney(entry.total)}',
+        style: TextStyle(
+          color: switch (entry.total) {
+            < 0 => const Color(0xFF1B6E33),
+            > 0 => colors.error,
+            _ => colors.onSurface,
+          },
+          fontSize: 18,
+        ),
+      ),
+    );
+    if (isWide || (_isReadOnly && entry.charges.isEmpty)) return row;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        row,
+        extras,
+        const SizedBox(height: 6),
+      ],
+    );
+  }
+
+  Widget _buildExtras(BuildContext context, PlayerBill entry) {
+    String textOf(Charge charge) =>
+        '${charge.label}  ${formatMoneyDelta(-charge.amount)}';
+    final charges = Wrap(
+      alignment: WrapAlignment.end,
+      spacing: _isReadOnly ? 24 : 6,
+      runSpacing: _isReadOnly ? 2 : 0,
+      children: [
+        for (final charge in entry.charges)
+          if (_isReadOnly)
+            Text(textOf(charge), style: const TextStyle(fontSize: 13))
+          else
+            _ChargePill(
+              text: textOf(charge),
+              onTap: () => _editCharge(context, entry.player, charge),
+            ),
+      ],
+    );
+    if (_isReadOnly) return charges;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        Flexible(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: charges,
+          ),
+        ),
+        IconButton(
+          tooltip: 'Add a charge for ${entry.player.name}',
+          color: Theme.of(context).colorScheme.primary,
+          icon: const Icon(Icons.add_rounded, size: 22),
+          onPressed: () {
+            HapticFeedback.selectionClick();
+            _editCharge(context, entry.player);
+          },
         ),
       ],
     );
   }
 
-  Widget _buildTableFee(BuildContext context) {
-    final hasRate = match.tableRate > 0;
-    return _PriceRow(
-      title: 'Table fee',
-      note: hasRate
-          ? '${formatPlayTime(bill.duration)} × '
-                '${formatMoney(match.tableRate)}/h, split by time played'
-          : 'Set the price per hour to include it',
-      value: hasRate ? formatMoney(bill.tableFee) : null,
-      editTooltip: 'Edit price per hour',
-      onEdit: _isReadOnly ? null : () => _editRate(context),
-    );
-  }
-
-  Widget _buildPointValue(BuildContext context) {
-    final hasValue = match.pointValue > 0;
-    final unbalanced = hasValue && !bill.pointsBalanced;
-    return _PriceRow(
-      title: 'Points',
-      note: unbalanced
-          ? 'Scores do not add up to 0 yet, so amounts may change'
-          : hasValue
-          ? 'Losers pay winners for each point'
-          : 'Points are not played for money',
-      isWarning: unbalanced,
-      value: hasValue ? '${formatMoney(match.pointValue)}/point' : null,
-      editTooltip: 'Edit point value',
-      onEdit: _isReadOnly ? null : () => _editPointValue(context),
-    );
-  }
-
-  Widget _buildPlayer(BuildContext context, PlayerBill entry) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 8,
-      children: [
-        Row(
-          spacing: 12,
-          children: [
-            Expanded(child: PlayerLabel(player: entry.player, fontSize: 15)),
-            Text(
-              formatMoneyDelta(-entry.total),
-              semanticsLabel: entry.total < 0
-                  ? 'Gets ${formatMoney(-entry.total)}'
-                  : 'Pays ${formatMoney(entry.total)}',
-              style: TextStyle(
-                color: switch (entry.total) {
-                  < 0 => const Color(0xFF69F0AE),
-                  > 0 => const Color(0xFFFF6B6B),
-                  _ => Colors.white,
-                },
-                fontSize: 16,
-              ),
-            ),
-          ],
-        ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (match.tableRate > 0)
-              _InfoPill(
-                'Table ${formatPlayTime(entry.playTime)}  '
-                '${formatMoney(entry.tableShare)}',
-              ),
-            if (match.pointValue > 0)
-              _InfoPill(
-                'Points ${formatDelta(entry.score)}  '
-                '${formatMoneyDelta(-entry.pointsCost)}',
-              ),
-            for (final charge in entry.charges)
-              if (_isReadOnly)
-                _InfoPill('${charge.label}  ${formatMoney(charge.amount)}')
-              else
-                ActionChip(
-                  tooltip: 'Edit',
-                  label: Text('${charge.label}  ${formatMoney(charge.amount)}'),
-                  onPressed: () => _editCharge(context, entry.player, charge),
-                ),
-            if (!_isReadOnly)
-              ActionChip(
-                label: const Icon(Icons.add_rounded, size: 20),
-                tooltip: 'Add a charge for ${entry.player.name}',
-                onPressed: () {
-                  HapticFeedback.selectionClick();
-                  _editCharge(context, entry.player);
-                },
-              ),
-          ],
-        ),
-      ],
+  Widget _buildTotal({required bool isWide}) {
+    final extras = bill.total - bill.tableFee;
+    Text? amount(int cents) => cents == 0
+        ? null
+        : Text(formatMoney(cents), style: const TextStyle(fontSize: 14));
+    return _BillRow(
+      name: const Text('Total', style: TextStyle(fontSize: 16)),
+      table: amount(bill.tableFee),
+      extras: isWide ? amount(extras) ?? const SizedBox.shrink() : null,
+      result: Text(
+        formatMoney(bill.total),
+        style: const TextStyle(fontSize: 20),
+      ),
     );
   }
 }
 
-/// An amount worked out from the match. Unlike the item pills it has no
-/// outline, since it cannot be tapped.
-class _InfoPill extends StatelessWidget {
-  const _InfoPill(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) =>
-      Chip(label: Text(text), side: BorderSide.none);
-}
-
-/// A price that applies to the whole match, with a way to change it.
-class _PriceRow extends StatelessWidget {
-  const _PriceRow({
-    required this.title,
-    required this.note,
-    required this.value,
-    required this.editTooltip,
-    required this.onEdit,
-    this.isWarning = false,
+/// One line of the bill, with the columns shared by every line.
+class _BillRow extends StatelessWidget {
+  const _BillRow({
+    required this.name,
+    required this.result,
+    this.table,
+    this.points,
+    this.extras,
   });
 
-  final String title;
-  final String note;
+  final Widget name;
+  final Widget? table;
+  final Widget? points;
 
-  /// Null when no price is set.
-  final String? value;
-  final String editTooltip;
-
-  /// Null hides the edit button.
-  final VoidCallback? onEdit;
-  final bool isWarning;
+  /// Null leaves the column out, for narrow screens.
+  final Widget? extras;
+  final Widget result;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      spacing: 12,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 3,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(color: Colors.white, fontSize: 14),
+    Widget cell(int flex, Widget? child) => Expanded(
+      flex: flex,
+      child: Align(alignment: Alignment.centerRight, child: child),
+    );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Row(
+        spacing: 8,
+        children: [
+          Expanded(flex: 20, child: name),
+          cell(18, table),
+          cell(20, points),
+          if (extras != null) cell(32, extras),
+          // Scales down, since a cut off amount would be a wrong amount.
+          cell(22, FittedBox(fit: BoxFit.scaleDown, child: result)),
+        ],
+      ),
+    );
+  }
+}
+
+/// A charge that can be tapped to edit it. Smaller than a chip can be, so the
+/// space above and below the outline is part of what can be tapped.
+class _ChargePill extends StatelessWidget {
+  const _ChargePill({required this.text, required this.onTap});
+
+  final String text;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: 'Edit',
+      child: Semantics(
+        button: true,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: colors.outlineVariant),
               ),
-              Text(
-                note,
-                style: TextStyle(
-                  color: isWarning ? const Color(0xFFFFD54F) : Colors.white70,
-                  fontSize: 12,
-                ),
+              child: Text(
+                text,
+                style: TextStyle(color: colors.onSurface, fontSize: 11),
               ),
-            ],
+            ),
           ),
         ),
-        if (value != null) ...[
+      ),
+    );
+  }
+}
+
+/// Money, with the time or points it comes from underneath.
+class _Amount extends StatelessWidget {
+  const _Amount({required this.money, required this.source});
+
+  /// Null when no price is set, which leaves only [source].
+  final String? money;
+  final String source;
+
+  @override
+  Widget build(BuildContext context) {
+    if (money == null) return Text(source, style: const TextStyle(fontSize: 14));
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text(money!, style: const TextStyle(fontSize: 14)),
           Text(
-            value!,
-            style: const TextStyle(color: Colors.white, fontSize: 16),
-          ),
-          if (onEdit != null)
-            IconButton(
-              tooltip: editTooltip,
-              icon: const Icon(Icons.edit_rounded, size: 20),
-              onPressed: onEdit,
+            source,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontSize: 11,
             ),
-        ] else if (onEdit != null)
-          FilledButton.tonal(onPressed: onEdit, child: const Text('Set price')),
-      ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A column title with the table fee or point value, and a way to change the
+/// price behind it.
+class _PriceHeader extends StatelessWidget {
+  const _PriceHeader({
+    required this.title,
+    required this.price,
+    required this.editTooltip,
+    required this.onEdit,
+  });
+
+  final String title;
+
+  /// Null when no price is set.
+  final String? price;
+  final String editTooltip;
+
+  /// Null shows the price without a way to change it.
+  final VoidCallback? onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final priceColor = onEdit == null ? colors.onSurface : colors.primary;
+    final content = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text(
+            title,
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+          ),
+          if (price != null || onEdit != null)
+            Row(
+              spacing: 4,
+              children: [
+                Text(
+                  price ?? 'Set price',
+                  style: TextStyle(color: priceColor, fontSize: 13),
+                ),
+                if (onEdit != null)
+                  Icon(Icons.edit_rounded, size: 14, color: priceColor),
+              ],
+            ),
+        ],
+      ),
+    );
+    if (onEdit == null) return content;
+    return Tooltip(
+      message: editTooltip,
+      child: Semantics(
+        button: true,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onEdit!();
+          },
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            alignment: Alignment.centerRight,
+            child: content,
+          ),
+        ),
+      ),
     );
   }
 }

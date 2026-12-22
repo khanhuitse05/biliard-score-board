@@ -39,18 +39,18 @@ LinearGradient playerGradient(Color base) {
   );
 }
 
-/// Line colors for charts on a dark background, matching [kPlayerColors] by
+/// Line colors for charts on a light background, matching [kPlayerColors] by
 /// position. Checked for contrast and for color-blind readers.
 const List<Color> _kPlayerChartColors = <Color>[
-  Color(0xFFB23FC6),
-  Color(0xFF4596F0),
-  Color(0xFF45B85A),
-  Color(0xFFB0522E),
-  Color(0xFF00A8A0),
-  Color(0xFF9887EF),
-  Color(0xFFDB860F),
-  Color(0xFFF0287A),
-  Color(0xFF607800),
+  Color(0xFF9C27B0),
+  Color(0xFF1C82E0),
+  Color(0xFF2E9640),
+  Color(0xFF8A4326),
+  Color(0xFF009488),
+  Color(0xFF4A4FC4),
+  Color(0xFFCC7400),
+  Color(0xFFE91E63),
+  Color(0xFF6B7300),
 ];
 
 /// The chart line color for a player whose tile uses [tileColor].
@@ -60,5 +60,5 @@ Color playerChartColor(Color tileColor) {
   );
   if (index >= 0) return _kPlayerChartColors[index];
   final hsl = HSLColor.fromColor(tileColor);
-  return hsl.withLightness(hsl.lightness.clamp(0.55, 0.7)).toColor();
+  return hsl.withLightness(hsl.lightness.clamp(0.3, 0.45)).toColor();
 }

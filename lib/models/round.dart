@@ -27,17 +27,23 @@ class RoundModel {
     required this.index,
     required this.entries,
     required this.createdAt,
+    this.changedAt,
   });
 
   final int index;
   final List<RoundEntry> entries;
   final DateTime createdAt;
 
+  /// When a score in this round last changed. Null when none did, in races, and
+  /// in rounds saved before this was kept.
+  final DateTime? changedAt;
+
   Map<String, dynamic> toJson() {
     return {
       'index': index,
       'entries': entries.map((e) => e.toJson()).toList(growable: false),
       'createdAt': createdAt.toIso8601String(),
+      if (changedAt != null) 'changedAt': changedAt!.toIso8601String(),
     };
   }
 
@@ -50,6 +56,9 @@ class RoundModel {
       createdAt: json['createdAt'] != null
           ? DateTime.parse(json['createdAt'] as String)
           : DateTime.now(),
+      changedAt: json['changedAt'] != null
+          ? DateTime.parse(json['changedAt'] as String)
+          : null,
     );
   }
 

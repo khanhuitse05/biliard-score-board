@@ -19,10 +19,16 @@ Player _player(String id, List<(int, int?)> sessions) => Player(
   ],
 );
 
-RoundModel _round(int index, int startedAt, Map<String, int> deltas) =>
+RoundModel _round(
+  int index,
+  int startedAt,
+  Map<String, int> deltas, {
+  int? changedAt,
+}) =>
     RoundModel(
       index: index,
       createdAt: _at(startedAt),
+      changedAt: changedAt == null ? null : _at(changedAt),
       entries: [
         for (final e in deltas.entries)
           RoundEntry(playerId: e.key, delta: e.value),
@@ -110,6 +116,77 @@ void main() {
       expect(match.endedAt, _at(30));
     });
 
+    test('the clock stops at the last score without ending the game', () {
+      final match = _match(
+        [
+          _player('a', [(0, null)]),
+          _player('b', [(0, 10)]),
+        ],
+        rounds: [
+          _round(1, 0, {'a': 1, 'b': -1}),
+          _round(2, 15, {'a': 2, 'b': -2}, changedAt: 40),
+          _round(3, 41, {}),
+        ],
+      );
+      expect(match.effectiveEndTime, isNull);
+      expect(match.durationAt(_at(600)), const Duration(minutes: 40));
+      expect(
+        match.playTimeFor(match.players[0], now: _at(600)),
+        const Duration(minutes: 40),
+      );
+      expect(match.autoEnded(_at(600)).endedAt, _at(40));
+      // Ending it by hand means it was played until then.
+      expect(match.ended(_at(50)).endedAt, _at(50));
+    });
+
+    test('checking in or out later moves the clock on', () {
+      final match = _match(
+        [
+          _player('a', [(0, null)]),
+          _player('b', [(0, 30)]),
+        ],
+        rounds: [
+          _round(1, 0, {'a': 1, 'b': -1}, changedAt: 20),
+        ],
+      );
+      expect(match.durationAt(_at(600)), const Duration(minutes: 30));
+    });
+
+    test('rounds saved without a change time end when the next one opens', () {
+      final match = _match(
+        [
+          _player('a', [(0, null)]),
+        ],
+        rounds: [
+          _round(1, 0, {'a': 1}),
+          _round(2, 25, {}),
+        ],
+      );
+      expect(match.lastPlayedAt, _at(25));
+    });
+
+    test('the clock runs until the first score', () {
+      final match = _match([
+        _player('a', [(0, null)]),
+      ]);
+      expect(match.durationAt(_at(12)), const Duration(minutes: 12));
+      expect(match.autoEnded(_at(12)).endedAt, _at(12));
+    });
+
+    test('the time of a score change survives saving and loading', () {
+      final loaded = MatchModel.fromJson(
+        _match(
+          [
+            _player('a', [(0, null)]),
+          ],
+          rounds: [
+            _round(1, 0, {'a': 1}, changedAt: 8),
+          ],
+        ).toJson(),
+      );
+      expect(loaded.lastPlayedAt, _at(8));
+    });
+
     test('sessions survive saving and loading', () {
       final loaded = MatchModel.fromJson(
         _match([
@@ -154,43 +231,6 @@ void main() {
     test('scores accumulate at the time each round ended', () {
       expect(analytics.points.map((p) => p.time), [_at(10), _at(20), _at(30)]);
       expect(analytics.points.map((p) => p.scores['a']), [5, 6, -3]);
-    });
-
-    test('a win streak survives rounds the player was away for', () {
-      final away = MatchAnalytics.of(
-        _match(
-          [
-            _player('a', [(0, 10), (25, null)]),
-            _player('b', [(0, null)]),
-            _player('c', [(0, null)]),
-          ],
-          rounds: [
-            _round(1, 0, {'a': 2, 'b': -2}),
-            _round(2, 10, {'b': 1, 'c': -1}),
-            _round(3, 20, {'a': 3, 'c': -3}),
-            _round(4, 30, {}),
-          ],
-        ),
-        now: _at(40),
-      );
-      // Round 2 ends at 20, between the two visits.
-      expect(away.stats.first.longestWinStreak, 2);
-    });
-
-    test('finds best, worst, streak and rate', () {
-      final a = analytics.stats.first;
-      expect((a.bestRound, a.worstRound, a.longestWinStreak), (5, -9, 2));
-      expect(a.scorePerHour, -3);
-    });
-
-    test('a player has no hourly rate until enough time has passed', () {
-      final empty = MatchAnalytics.of(
-        _match([
-          _player('a', [(0, null)]),
-        ]),
-        now: _at(5),
-      );
-      expect(empty.stats.single.scorePerHour, isNull);
     });
   });
 }

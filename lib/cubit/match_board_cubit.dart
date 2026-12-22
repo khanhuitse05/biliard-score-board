@@ -285,11 +285,11 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
   Future<void> _startMatch(MatchModel newMatch) async {
     final current = state.currentMatch;
     // A race that never started has no result to seal. Đánh Đền always gets
-    // sealed, or its table fee would keep growing.
+    // sealed. Not at the current time, since the table may have been idle.
     if (current != null &&
         current.endedAt == null &&
         (current.rounds.isNotEmpty || !current.isRaceMode)) {
-      await editMatch(current.id, (match) => match.ended(DateTime.now()));
+      await editMatch(current.id, (match) => match.autoEnded(DateTime.now()));
     }
     // Saved before it is listed, so the list never names a missing game.
     await _saveMatch(newMatch);

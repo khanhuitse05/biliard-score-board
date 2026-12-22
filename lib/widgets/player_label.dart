@@ -1,11 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../models/color.dart';
 import '../models/player.dart';
 
-/// A player's name with a dot in their chart color, for dark backgrounds.
+/// A player's name next to the color of their tile on the board.
 class PlayerLabel extends StatelessWidget {
-  const PlayerLabel({super.key, required this.player, this.fontSize = 13});
+  const PlayerLabel({super.key, required this.player, required this.fontSize});
 
   final Player player;
   final double fontSize;
@@ -17,11 +16,11 @@ class PlayerLabel extends StatelessWidget {
       spacing: 8,
       children: [
         Container(
-          width: 9,
-          height: 9,
+          width: 10,
+          height: 26,
           decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: playerChartColor(player.color),
+            borderRadius: BorderRadius.circular(3),
+            color: player.color,
           ),
         ),
         Flexible(
@@ -29,7 +28,7 @@ class PlayerLabel extends StatelessWidget {
             player.name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: Colors.white, fontSize: fontSize),
+            style: TextStyle(fontSize: fontSize),
           ),
         ),
       ],

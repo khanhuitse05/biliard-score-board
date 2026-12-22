@@ -10,6 +10,7 @@ import 'package:score_board/screens/match_details_screen.dart';
 import 'package:score_board/screens/match_screen.dart';
 import 'package:score_board/widgets/balance_pill.dart';
 import 'package:score_board/widgets/lock_button.dart';
+import 'package:score_board/widgets/new_game_dialog.dart';
 import 'package:score_board/widgets/player_column.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -184,8 +185,8 @@ void main() {
     await tester.tap(find.text('Game details'));
     await tester.pumpAndSettle();
     expect(find.byType(MatchDetailsScreen), findsOneWidget);
-    expect(find.text('Charges'), findsOneWidget);
-    expect(find.text('In – out'), findsOneWidget);
+    expect(find.text('Result'), findsOneWidget);
+    expect(find.text('Score over time'), findsOneWidget);
     await _finishTimers(tester);
   });
 
@@ -496,6 +497,106 @@ void main() {
     await _finishTimers(tester);
   });
 
+  testWidgets('an unbalanced round blocks ending and starting a game', (
+    tester,
+  ) async {
+    // Pumped by hand, since the board keeps flashing while unbalanced.
+    Future<void> openOption(String label) async {
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await _pumpSheet(tester);
+      await tester.tap(find.text(label));
+      await _pumpSheet(tester);
+    }
+
+    const warning = 'Scores are off by +1. Balance this round first.';
+    final cubit = await _pumpBoard(tester);
+    final id = cubit.state.currentMatch!.id;
+    await tester.tap(_tile(0));
+    await tester.pump();
+
+    await openOption('New game');
+    expect(find.text(warning), findsOneWidget);
+    expect(find.byType(NewGameDialog), findsNothing);
+    expect(cubit.state.currentMatch!.id, id);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text(warning), findsNothing);
+
+    await openOption('Game details');
+    await tester.tap(find.text('End game'));
+    await _pumpSheet(tester);
+    expect(find.text(warning), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(cubit.state.currentMatch!.endedAt, isNull);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 1));
+
+    // Balanced again, so both work.
+    await cubit.editMatch(
+      id,
+      (m) => m.copyWith(
+        rounds: [
+          RoundModel(
+            index: 1,
+            createdAt: m.createdAt,
+            entries: [
+              RoundEntry(playerId: 'p1', delta: 1),
+              RoundEntry(playerId: 'p2', delta: -1),
+            ],
+          ),
+        ],
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('End game'));
+    await _pumpSheet(tester);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await _pumpSheet(tester);
+    await tester.pageBack();
+    await _pumpSheet(tester);
+    await openOption('New game');
+    expect(find.byType(NewGameDialog), findsOneWidget);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('a new game ends the last one at its last score', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    final before = DateTime.now();
+    await tester.tap(_tile(0));
+    await tester.pump();
+    final after = DateTime.now();
+    final played = cubit.state.currentMatch!;
+    expect(played.lastPlayedAt!.isBefore(before), isFalse);
+    expect(played.lastPlayedAt!.isAfter(after), isFalse);
+
+    // As if that was two hours ago, and nobody ended the game.
+    DateTime earlier(DateTime time) => time.subtract(const Duration(hours: 2));
+    await cubit.updateMatch(
+      played.copyWith(
+        createdAt: earlier(played.createdAt),
+        players: [
+          for (final p in played.players)
+            p.copyWith(
+              sessions: [PlaySession(checkIn: earlier(played.createdAt))],
+            ),
+        ],
+        rounds: [
+          RoundModel(
+            index: 1,
+            entries: played.rounds.single.entries,
+            createdAt: earlier(played.createdAt),
+            changedAt: earlier(played.lastPlayedAt!),
+          ),
+        ],
+      ),
+    );
+    await cubit.newMatch();
+    final old = cubit.state.matches.firstWhere((m) => m.id == played.id);
+    expect(old.endedAt, earlier(played.lastPlayedAt!));
+    await _finishTimers(tester);
+  });
+
   for (final (answer, minutes) in [
     ('Yes, count it', 120),
     ('No, it was a break', 90),
@@ -593,7 +694,11 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(cubit.state.currentMatch!.tableRate, 6000);
-    expect(find.text(r'-$60'), findsNWidgets(2));
+    // The header and the total row show the whole fee, not the hourly price.
+    expect(find.text(r'$120'), findsNWidgets(3));
+    expect(find.text(r'$60/h'), findsNothing);
+    // Both shares of the table, and both results.
+    expect(find.text(r'-$60'), findsNWidgets(4));
 
     await tester.ensureVisible(find.byTooltip(RegExp('^Add a charge for')).first);
     await tester.tap(find.byTooltip(RegExp('^Add a charge for')).first);
@@ -606,16 +711,18 @@ void main() {
     await tester.ensureVisible(find.text('Add'));
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
-    expect(find.text(r'Meal  $45'), findsOneWidget);
+    expect(find.text(r'Meal  -$45'), findsOneWidget);
     expect(find.text(r'-$105'), findsOneWidget);
-    // Everyone has a points pill, even at 0.
-    expect(find.text(r'Points 0  $0'), findsNWidgets(2));
-    expect(find.text(r'Table 2h 0m  $60'), findsNWidgets(2));
+    // Two shares of the table, and the total of the player without a meal.
+    expect(find.text(r'-$60'), findsNWidgets(3));
+    expect(find.text('2h 0m'), findsNWidgets(2));
+    // Points show even at 0.
+    expect(find.text(r'$0'), findsNWidgets(2));
     // The total.
     expect(find.text(r'$165'), findsOneWidget);
 
-    await tester.ensureVisible(find.text(r'Meal  $45'));
-    await tester.tap(find.text(r'Meal  $45'));
+    await tester.ensureVisible(find.text(r'Meal  -$45'));
+    await tester.tap(find.text(r'Meal  -$45'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Remove'));
     await tester.tap(find.text('Remove'));

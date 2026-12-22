@@ -14,6 +14,7 @@ import '../models/round.dart';
 import '../widgets/add_player_sheet.dart';
 import '../widgets/balance_pill.dart';
 import '../widgets/lock_button.dart';
+import '../widgets/end_game_dialogs.dart';
 import '../widgets/lock_toast.dart';
 import '../widgets/new_game_dialog.dart';
 import '../widgets/options_sheet.dart';
@@ -220,6 +221,7 @@ class _MatchContentState extends State<_MatchContent>
       index: current.index,
       entries: entries,
       createdAt: current.createdAt,
+      changedAt: DateTime.now(),
     );
     rounds[rounds.length - 1] = updatedRound;
 
@@ -312,12 +314,7 @@ class _MatchContentState extends State<_MatchContent>
 
   /// Returns true when the current round's total is non-zero, meaning the
   /// scores are invalid and the lastDelta badge should turn red and flicker.
-  bool get _isRoundInvalid {
-    if (match.rounds.isEmpty) return false;
-    final total = match.rounds.last.roundTotal;
-    final hasChanges = match.rounds.last.entries.any((e) => e.delta != 0);
-    return hasChanges && total != 0;
-  }
+  bool get _isRoundInvalid => match.isRoundUnbalanced;
 
   /// Returns true when scores are valid (sum == 0), at least one player scored,
   /// and the screen is unlocked, meaning the auto-advance countdown is running.
@@ -366,6 +363,8 @@ class _MatchContentState extends State<_MatchContent>
   }
 
   Future<void> _startNewGame(BuildContext context) async {
+    // Starting one ends this one.
+    if (warnIfUnbalanced(context, match)) return;
     final mode = await NewGameDialog.show(context);
     if (mode == null || !context.mounted) return;
 

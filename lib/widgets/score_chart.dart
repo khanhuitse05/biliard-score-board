@@ -6,6 +6,7 @@ import 'package:intl/intl.dart' show DateFormat;
 import '../models/color.dart';
 import '../models/match_analytics.dart';
 import '../models/play_session.dart';
+import '../models/player.dart';
 import '../utils/format.dart';
 
 const _axisWidth = 38.0;
@@ -21,14 +22,11 @@ class ScoreChart extends StatefulWidget {
   const ScoreChart({
     super.key,
     required this.analytics,
-    required this.surface,
     this.height = 240,
   });
 
   final MatchAnalytics analytics;
 
-  /// Color behind the chart, used to separate overlapping marks.
-  final Color surface;
   final double height;
 
   @override
@@ -62,7 +60,7 @@ class _ScoreChartState extends State<ScoreChart> {
             onHorizontalDragStart: (d) => _select(layout, d.localPosition),
             onHorizontalDragUpdate: (d) => _select(layout, d.localPosition),
             child: Semantics(
-              label: 'Score over time. The table below lists the same scores.',
+              label: 'Score over time. The bill above lists the final scores.',
               child: SizedBox(
                 height: widget.height,
                 width: width,
@@ -72,7 +70,7 @@ class _ScoreChartState extends State<ScoreChart> {
                       child: CustomPaint(
                         painter: _ScoreChartPainter(
                           layout: layout,
-                          surface: widget.surface,
+                          colors: Theme.of(context).colorScheme,
                           selected: selected,
                           fontFamily: DefaultTextStyle.of(
                             context,
@@ -109,11 +107,9 @@ class _ScoreChartState extends State<ScoreChart> {
   Widget _buildTooltip(_ChartLayout layout, RoundPoint point) {
     final x = layout.x(point.time);
     final onLeft = x > layout.plot.center.dx;
-    final stats = [...widget.analytics.stats]
-      ..sort(
-        (a, b) =>
-            point.scores[b.player.id]!.compareTo(point.scores[a.player.id]!),
-      );
+    final colors = Theme.of(context).colorScheme;
+    final players = [...widget.analytics.players]
+      ..sort((a, b) => point.scores[b.id]!.compareTo(point.scores[a.id]!));
 
     return Positioned(
       top: 0,
@@ -123,9 +119,9 @@ class _ScoreChartState extends State<ScoreChart> {
         child: Container(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
           decoration: BoxDecoration(
-            color: const Color(0xF20C091A),
+            color: colors.surfaceContainerLowest,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.white24),
+            border: Border.all(color: colors.outlineVariant),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -135,28 +131,28 @@ class _ScoreChartState extends State<ScoreChart> {
               Text(
                 'Round ${point.roundIndex} · '
                 '${DateFormat('HH:mm').format(point.time.toLocal())}',
-                style: const TextStyle(color: Colors.white70, fontSize: 11),
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 11),
               ),
-              for (final s in stats)
+              for (final p in players)
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Container(
                       width: 12,
                       height: 3,
-                      color: playerChartColor(s.player.color),
+                      color: playerChartColor(p.color),
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      '${point.scores[s.player.id]}',
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                      '${point.scores[p.id]}',
+                      style: TextStyle(color: colors.onSurface, fontSize: 13),
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      '${s.player.name} '
-                      '(${formatDelta(point.deltas[s.player.id]!)})',
-                      style: const TextStyle(
-                        color: Colors.white70,
+                      '${p.name} '
+                      '(${formatDelta(point.deltas[p.id]!)})',
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
                         fontSize: 11,
                       ),
                     ),
@@ -247,13 +243,13 @@ class _ChartLayout {
 class _ScoreChartPainter extends CustomPainter {
   _ScoreChartPainter({
     required this.layout,
-    required this.surface,
+    required this.colors,
     required this.selected,
     required this.fontFamily,
   });
 
   final _ChartLayout layout;
-  final Color surface;
+  final ColorScheme colors;
   final RoundPoint? selected;
   final String? fontFamily;
 
@@ -262,11 +258,11 @@ class _ScoreChartPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     _paintAxes(canvas);
-    for (final stats in _analytics.stats) {
-      _paintLine(canvas, stats);
+    for (final player in _analytics.players) {
+      _paintLine(canvas, player);
     }
-    for (final stats in _analytics.stats) {
-      _paintSessionMarks(canvas, stats);
+    for (final player in _analytics.players) {
+      _paintSessionMarks(canvas, player);
     }
     _paintSelection(canvas);
     _paintEndLabels(canvas);
@@ -274,8 +270,8 @@ class _ScoreChartPainter extends CustomPainter {
 
   void _paintAxes(Canvas canvas) {
     final plot = layout.plot;
-    final grid = Paint()..color = Colors.white.withValues(alpha: 0.08);
-    final zero = Paint()..color = Colors.white.withValues(alpha: 0.3);
+    final grid = Paint()..color = colors.outlineVariant.withValues(alpha: 0.5);
+    final zero = Paint()..color = colors.outline;
 
     for (
       var score = layout.minScore;
@@ -288,7 +284,7 @@ class _ScoreChartPainter extends CustomPainter {
         Offset(plot.right, y),
         score == 0 ? zero : grid,
       );
-      final label = _text('$score', Colors.white60, 11);
+      final label = _text('$score', colors.onSurfaceVariant, 11);
       label.paint(
         canvas,
         Offset(plot.left - 8 - label.width, y - label.height / 2),
@@ -297,7 +293,7 @@ class _ScoreChartPainter extends CustomPainter {
 
     final format = DateFormat('HH:mm');
     for (final tick in layout.timeTicks) {
-      final label = _text(format.format(tick), Colors.white60, 11);
+      final label = _text(format.format(tick), colors.onSurfaceVariant, 11);
       label.paint(
         canvas,
         Offset(layout.x(tick) - label.width / 2, plot.bottom + 7),
@@ -330,10 +326,10 @@ class _ScoreChartPainter extends CustomPainter {
     return path..lineTo(layout.x(to), layout.y(_scoreAt(playerId, to)));
   }
 
-  void _paintLine(Canvas canvas, PlayerStats stats) {
-    final id = stats.player.id;
-    final sessions = stats.player.sessions;
-    final color = playerChartColor(stats.player.color);
+  void _paintLine(Canvas canvas, Player player) {
+    final id = player.id;
+    final sessions = player.sessions;
+    final color = playerChartColor(player.color);
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2
@@ -364,19 +360,19 @@ class _ScoreChartPainter extends CustomPainter {
     }
   }
 
-  void _paintSessionMarks(Canvas canvas, PlayerStats stats) {
-    final color = playerChartColor(stats.player.color);
+  void _paintSessionMarks(Canvas canvas, Player player) {
+    final color = playerChartColor(player.color);
     void mark(DateTime time, {required bool checkIn}) {
       final center = Offset(
         layout.x(time),
-        layout.y(_scoreAt(stats.player.id, time)),
+        layout.y(_scoreAt(player.id, time)),
       );
-      canvas.drawCircle(center, 6.5, Paint()..color = surface);
+      canvas.drawCircle(center, 6.5, Paint()..color = colors.surface);
       canvas.drawCircle(center, 4.5, Paint()..color = color);
-      if (checkIn) canvas.drawCircle(center, 2.5, Paint()..color = surface);
+      if (checkIn) canvas.drawCircle(center, 2.5, Paint()..color = colors.surface);
     }
 
-    for (final PlaySession session in stats.player.sessions) {
+    for (final PlaySession session in player.sessions) {
       // Players who started with the match need no marker.
       if (session.checkIn.isAfter(_analytics.start)) {
         mark(session.checkIn, checkIn: true);
@@ -392,15 +388,15 @@ class _ScoreChartPainter extends CustomPainter {
     canvas.drawLine(
       Offset(x, layout.plot.top),
       Offset(x, layout.plot.bottom),
-      Paint()..color = Colors.white54,
+      Paint()..color = colors.outline,
     );
-    for (final stats in _analytics.stats) {
-      final center = Offset(x, layout.y(point.scores[stats.player.id]!));
-      canvas.drawCircle(center, 6, Paint()..color = surface);
+    for (final player in _analytics.players) {
+      final center = Offset(x, layout.y(point.scores[player.id]!));
+      canvas.drawCircle(center, 6, Paint()..color = colors.surface);
       canvas.drawCircle(
         center,
         4,
-        Paint()..color = playerChartColor(stats.player.color),
+        Paint()..color = playerChartColor(player.color),
       );
     }
   }
@@ -409,11 +405,11 @@ class _ScoreChartPainter extends CustomPainter {
   /// out and tied back to their line with a thin connector.
   void _paintEndLabels(Canvas canvas) {
     final plot = layout.plot;
-    final stats = [..._analytics.stats]
+    final players = [..._analytics.players]
       ..sort((a, b) => _endScore(b).compareTo(_endScore(a)));
     final tops = <double>[];
-    for (final s in stats) {
-      final wanted = layout.y(_endScore(s)) - _labelHeight / 2;
+    for (final p in players) {
+      final wanted = layout.y(_endScore(p)) - _labelHeight / 2;
       tops.add(
         tops.isEmpty ? wanted : math.max(wanted, tops.last + _labelHeight),
       );
@@ -425,26 +421,26 @@ class _ScoreChartPainter extends CustomPainter {
       limit = tops[i];
     }
 
-    for (final (i, s) in stats.indexed) {
-      final color = playerChartColor(s.player.color);
+    for (final (i, p) in players.indexed) {
+      final color = playerChartColor(p.color);
       final centerY = tops[i] + _labelHeight / 2;
       canvas.drawLine(
-        Offset(plot.right + 2, layout.y(_endScore(s))),
+        Offset(plot.right + 2, layout.y(_endScore(p))),
         Offset(plot.right + 14, centerY),
         Paint()
           ..color = color
           ..strokeWidth = 1,
       );
       canvas.drawCircle(Offset(plot.right + 17, centerY), 4, Paint()..color = color);
-      final score = _text('${_endScore(s)}', Colors.white, 12);
+      final score = _text('${_endScore(p)}', colors.onSurface, 12);
       score.paint(
         canvas,
         Offset(plot.right + 26, centerY - score.height / 2),
       );
       final nameLeft = plot.right + 26 + score.width + 6;
       final name = _text(
-        s.player.name,
-        Colors.white70,
+        p.name,
+        colors.onSurfaceVariant,
         11,
         maxWidth: math.max(0, layout.size.width - nameLeft),
       );
@@ -452,7 +448,7 @@ class _ScoreChartPainter extends CustomPainter {
     }
   }
 
-  int _endScore(PlayerStats s) => _scoreAt(s.player.id, _analytics.end);
+  int _endScore(Player p) => _scoreAt(p.id, _analytics.end);
 
   TextPainter _text(
     String text,
@@ -475,5 +471,6 @@ class _ScoreChartPainter extends CustomPainter {
   bool shouldRepaint(covariant _ScoreChartPainter oldDelegate) =>
       oldDelegate.layout.analytics != layout.analytics ||
       oldDelegate.layout.size != layout.size ||
+      oldDelegate.colors != colors ||
       oldDelegate.selected != selected;
 }

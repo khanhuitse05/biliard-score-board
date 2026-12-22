@@ -1,7 +1,25 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../models/match.dart';
 import '../utils/format.dart';
+import 'lock_toast.dart';
+
+/// Warns when [match] cannot end yet because its open round does not add up to
+/// 0. Returns whether it did.
+bool warnIfUnbalanced(BuildContext context, MatchModel match) {
+  // An ended game cannot be corrected without resuming it.
+  if (match.endedAt != null || !match.isRoundUnbalanced) return false;
+  HapticFeedback.heavyImpact();
+  showToast(
+    context,
+    'Scores are off by ${formatDelta(match.currentRound!.roundTotal)}. '
+    'Balance this round first.',
+    duration: const Duration(seconds: 3),
+    isWarning: true,
+  );
+  return true;
+}
 
 /// Asks before stopping the clock. True when the user confirms.
 Future<bool> confirmEndGame(
