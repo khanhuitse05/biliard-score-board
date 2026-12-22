@@ -280,7 +280,6 @@ class _RaceMatchContentState extends State<RaceMatchContent> {
         child: AddPlayerSheet(
           match: match,
           player: player,
-          colorForIndex: (_) => player.color,
           onSave: (edit) =>
               context.read<MatchBoardCubit>().editMatch(match.id, edit),
         ),

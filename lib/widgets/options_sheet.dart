@@ -5,7 +5,7 @@ class OptionsSheet extends StatelessWidget {
   const OptionsSheet({
     super.key,
     this.onAddPlayer,
-    required this.onResetMatch,
+    this.onResetMatch,
     required this.onNewGame,
     required this.onShowHistory,
     this.onShowDetails,
@@ -13,7 +13,9 @@ class OptionsSheet extends StatelessWidget {
   });
 
   final VoidCallback? onAddPlayer;
-  final VoidCallback onResetMatch;
+
+  /// Null hides the reset option.
+  final VoidCallback? onResetMatch;
   final VoidCallback onNewGame;
   final VoidCallback onShowHistory;
   final VoidCallback? onShowDetails;
@@ -65,15 +67,16 @@ class OptionsSheet extends StatelessWidget {
                   onShowDetails!();
                 },
               ),
-            ListTile(
-              leading: const Icon(Icons.restart_alt),
-              title: const Text('Reset match'),
-              onTap: () {
-                HapticFeedback.selectionClick();
-                Navigator.of(context).pop();
-                onResetMatch();
-              },
-            ),
+            if (onResetMatch != null)
+              ListTile(
+                leading: const Icon(Icons.restart_alt),
+                title: const Text('Reset match'),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  Navigator.of(context).pop();
+                  onResetMatch!();
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.history),
               title: const Text('Show history'),

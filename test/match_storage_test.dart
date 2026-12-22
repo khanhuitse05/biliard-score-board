@@ -1,66 +1,214 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:score_board/cubit/match_board_cubit.dart';
 import 'package:score_board/models/match.dart';
+import 'package:score_board/screens/history_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Map<String, dynamic> _game(int i) =>
     (MatchModel.createDefault().toJson())..['id'] = 'game$i';
 
-Future<MatchBoardCubit> _load(String saved) async {
-  SharedPreferences.setMockInitialValues({'matches': saved});
+/// Saved data as this version writes it.
+Map<String, Object> _saved(List<Map<String, dynamic>> games) => {
+  'match_order': [for (final game in games) game['id'] as String],
+  for (final game in games) 'match_${game['id']}': jsonEncode(game),
+};
+
+/// Starts the app on [data], or on what the last cubit saved.
+Future<MatchBoardCubit> _start([Map<String, Object>? data]) async {
+  if (data != null) SharedPreferences.setMockInitialValues(data);
   final cubit = MatchBoardCubit();
   addTearDown(cubit.close);
   await cubit.load();
   return cubit;
 }
 
-Future<String?> _stored(String key) async =>
-    (await SharedPreferences.getInstance()).getString(key);
+List<String> _ids(MatchBoardCubit cubit) =>
+    cubit.state.matches.map((m) => m.id).toList();
 
 void main() {
-  group('damaged saved data', () {
-    test('only the unreadable games are skipped', () async {
-      final saved = jsonEncode([
-        _game(1),
-        _game(2)..remove('players'),
-        'not a game',
-        _game(3),
-      ]);
-      final cubit = await _load(saved);
-      expect(cubit.state.loading, isFalse);
-      expect(cubit.state.matches.map((m) => m.id), ['game1', 'game3']);
-      expect(cubit.state.currentMatch!.id, 'game3');
-      // Saving again drops the skipped games, so the original is set aside.
-      expect(await _stored('matches_damaged'), saved);
+  group('games saved by an older version', () {
+    test('are moved to a key each', () async {
+      final cubit = await _start({
+        'matches': jsonEncode([_game(1), _game(2)]),
+      });
+      expect(_ids(cubit), ['game1', 'game2']);
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getStringList('match_order'), ['game1', 'game2']);
+      expect(prefs.containsKey('matches'), isFalse);
+      expect(_ids(await _start()), ['game1', 'game2']);
     });
 
-    for (final saved in ['[{"id":', '{}', '']) {
-      test('nothing readable opens a new game: "$saved"', () async {
-        final cubit = await _load(saved);
+    test('keep the damaged ones set aside, in their place', () async {
+      final damaged = _game(2)..remove('players');
+      final cubit = await _start({
+        'matches_damaged': jsonEncode([_game(1), damaged, _game(3)]),
+        'matches': jsonEncode([
+          _game(1)..['tableRateCents'] = 6000,
+          _game(3),
+          _game(4),
+        ]),
+      });
+      expect(_ids(cubit), ['game1', 'game3', 'game4']);
+      expect(cubit.state.matches.first.tableRate, 6000);
+      expect(cubit.state.unreadable.single.id, 'game2');
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey('matches_damaged'), isFalse);
+      expect(prefs.getStringList('match_order'), [
+        'game1',
+        'game2',
+        'game3',
+        'game4',
+      ]);
+    });
+
+    test('are recovered from a list that is cut short', () async {
+      final list = jsonEncode([
+        // Brackets and quotes in names must not confuse the search.
+        _game(1)..['note'] = r'a "} { \ b',
+        _game(2),
+        _game(3),
+      ]);
+      final cubit = await _start({
+        'matches': list.substring(0, list.length - 20),
+      });
+      expect(_ids(cubit), ['game1', 'game2']);
+      expect(cubit.state.unreadable, hasLength(1));
+    });
+
+    for (final saved in ['[{"id":', '{}', 'nonsense']) {
+      test('open a new game when nothing is readable: "$saved"', () async {
+        final cubit = await _start({'matches': saved});
         expect(cubit.state.loading, isFalse);
         expect(cubit.state.matches, hasLength(1));
-        expect(cubit.state.currentMatch, isNotNull);
-        expect(await _stored('matches_damaged'), saved);
+        expect(saved, contains(cubit.state.unreadable.single.data));
       });
     }
 
-    test('healthy data is not set aside', () async {
-      await _load(jsonEncode([_game(1)]));
-      expect(await _stored('matches_damaged'), isNull);
+    test('that were empty leave nothing damaged', () async {
+      final cubit = await _start({'matches': ''});
+      expect(cubit.state.matches, hasLength(1));
+      expect(cubit.state.unreadable, isEmpty);
     });
   });
 
-  test('the last 100 games are kept', () async {
-    final cubit = await _load(
-      jsonEncode([for (var i = 1; i <= 100; i++) _game(i)]),
+  group('damaged games', () {
+    final broken = _game(2)..remove('players');
+
+    test('survive changes, and return once they can be read', () async {
+      final cubit = await _start(_saved([_game(1), broken, _game(3)]));
+      expect(_ids(cubit), ['game1', 'game3']);
+      await cubit.editMatch('game3', (m) => m.copyWith(tableRate: 100));
+      await cubit.newMatch();
+
+      // Stands in for an update that can read the game.
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('match_game2', jsonEncode(_game(2)));
+      final restarted = await _start();
+      expect(_ids(restarted).take(3), ['game1', 'game2', 'game3']);
+      expect(restarted.state.unreadable, isEmpty);
+    });
+
+    testWidgets('show in history, to copy or delete', (tester) async {
+      final cubit = await _start(_saved([_game(1), broken]));
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BlocProvider.value(
+            value: cubit,
+            child: HistoryScreen(
+              matches: cubit.state.matches,
+              currentMatchId: 'game1',
+            ),
+          ),
+        ),
+      );
+      expect(find.text('1 game could not be opened'), findsOneWidget);
+      expect(find.text('ACTIVE'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Copy data'));
+      await tester.pumpAndSettle();
+      expect(copied, jsonEncode(broken));
+
+      await tester.tap(find.byTooltip('Delete damaged games'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(cubit.state.unreadable, hasLength(1));
+
+      await tester.tap(find.byTooltip('Delete damaged games'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('could not be opened'), findsNothing);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey('match_game2'), isFalse);
+      expect(prefs.getStringList('match_order'), ['game1']);
+    });
+  });
+
+  test('a change only saves the game it belongs to', () async {
+    final cubit = await _start(_saved([_game(1), _game(2)]));
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('match_game1', 'untouched');
+    await cubit.updateMatch(
+      cubit.state.currentMatch!.copyWith(tableRate: 1234),
     );
+    expect(prefs.getString('match_game1'), 'untouched');
+    expect(prefs.getString('match_game2'), contains('1234'));
+  });
+
+  test('the last 100 games are kept', () async {
+    final cubit = await _start(
+      _saved([for (var i = 1; i <= 100; i++) _game(i)]),
+    );
+    await cubit.newMatch();
     expect(cubit.state.matches, hasLength(100));
 
-    await cubit.newMatch();
-    final stored = jsonDecode((await _stored('matches'))!) as List<dynamic>;
-    expect(stored, hasLength(100));
-    expect((stored.first as Map<String, dynamic>)['id'], 'game2');
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.containsKey('match_game1'), isFalse);
+    final restarted = await _start();
+    expect(restarted.state.matches, hasLength(100));
+    expect(_ids(restarted).first, 'game2');
+  });
+
+  group('after a restart', () {
+    test('the game in play is back on the board', () async {
+      final cubit = await _start(_saved([_game(1), _game(2), _game(3)]));
+      expect(cubit.state.currentMatch!.id, 'game3');
+      await cubit.selectMatch(cubit.state.matches[1]);
+      expect((await _start()).state.currentMatch!.id, 'game2');
+    });
+
+    test('an ended game makes way for the newest', () async {
+      final cubit = await _start(_saved([_game(1), _game(2)]));
+      await cubit.selectMatch(cubit.state.matches.first);
+      await cubit.editMatch('game1', (m) => m.ended(DateTime.now()));
+      expect((await _start()).state.currentMatch!.id, 'game2');
+    });
+
+    test('a new game is on the board, and the last one is ended', () async {
+      final cubit = await _start(_saved([_game(1)]));
+      await cubit.newMatch();
+      final id = cubit.state.currentMatch!.id;
+      final restarted = await _start();
+      expect(restarted.state.currentMatch!.id, id);
+      expect(restarted.state.matches.first.endedAt, isNotNull);
+    });
   });
 }

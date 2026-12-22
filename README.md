@@ -5,12 +5,13 @@ A Flutter app for tracking scores during billiard matches. Add players, update s
 ## Features
 
 - **Live score board** — Main match view with player names and current scores. Tap a player's column or swipe up to add (+1), swipe down to subtract (-1), and long-press to edit or remove a player.
-- **Add players** — Add or remove players and assign colors. Supports multiple players per match.
+- **Add players** — Add or remove players. Each gets their own color. Players with points or charges check out instead of being removed.
 - **Default names** — Tap the pencil after the suggested names to add, rename, reorder or delete them, and tick who joins every new game.
-- **Rounds** — Scores are grouped by rounds. Start a new round to lock the previous one and keep a clear history.
-- **Round history** — View and edit past round scores from the current match.
+- **Rounds** — Scores are grouped by rounds. A round closes by itself 5 seconds after its scores add up to 0.
+- **Round history** — View past round scores from the current match.
 - **Match history** — Open the history screen to see all saved matches. Tap a match to load it and continue or review.
-- **Options** — Reset scores, start a new round, or start a new match from the options menu.
+- **Leaderboard** — Open it from the history screen to compare players by points, money, win rate and time over all saved games. Races have their own table.
+- **Options** — Add a player, start a new game, open the game details or history, or reset scores from the options menu.
 - **Persistence** — Matches and scores are saved locally so you can resume later.
 
 ## Screenshots
@@ -23,13 +24,13 @@ Live match view with player columns and score controls.
 
 ### Add player
 
-Sheet to add a new player and pick a color.
+Sheet to add a new player.
 
 ![Add player](resources/add-player.png)
 
 ### Options
 
-Reset scores, new round, or new match.
+New game, details, reset and history.
 
 ![Options](resources/options.png)
 

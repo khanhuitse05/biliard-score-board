@@ -8,7 +8,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../cubit/match_board_cubit.dart';
 import '../cubit/match_board_state.dart';
-import '../models/color.dart';
 import '../models/match.dart';
 import '../models/player.dart';
 import '../models/round.dart';
@@ -96,7 +95,10 @@ class _MatchContentState extends State<_MatchContent>
   @override
   void didUpdateWidget(covariant _MatchContent oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.match.id != oldWidget.match.id) _stopCheering();
+    if (widget.match.id != oldWidget.match.id) {
+      _stopCheering();
+      _isLocked = false;
+    }
   }
 
   @override
@@ -387,13 +389,6 @@ class _MatchContentState extends State<_MatchContent>
     );
   }
 
-  Color _colorForIndex(int index) {
-    if (kPlayerColors.isEmpty) {
-      return Colors.grey;
-    }
-    return kPlayerColors[index % kPlayerColors.length];
-  }
-
   void _openPlayerSheet(BuildContext context, {Player? player}) {
     if (_isLocked && player != null) {
       showToast(context, 'Screen locked');
@@ -413,7 +408,6 @@ class _MatchContentState extends State<_MatchContent>
         child: AddPlayerSheet(
           match: match,
           player: player,
-          colorForIndex: _colorForIndex,
           onSave: (edit) => _edit(context, edit),
           onRemove: player != null
               ? () => _removePlayer(context, player)
@@ -430,9 +424,20 @@ class _MatchContentState extends State<_MatchContent>
   }
 
   void _removePlayer(BuildContext context, Player player) {
-    if (match.charges.any((c) => c.playerId == player.id)) {
-      // Removing them would silently drop money they still owe.
-      showToast(context, '${player.name} has charges. Check out instead.');
+    // Removing them would silently drop money they owe or are owed.
+    final reason = match.charges.any((c) => c.playerId == player.id)
+        ? 'charges'
+        : match.rounds.any((r) => r.totalForPlayer(player.id) != 0)
+        ? 'points'
+        : null;
+    if (reason != null) {
+      showToast(
+        context,
+        match.endedAt == null
+            ? '${player.name} has $reason. Check out instead.'
+            : '${player.name} has $reason, so they stay in this game.',
+        duration: const Duration(seconds: 2),
+      );
       return;
     }
     _edit(
@@ -472,7 +477,8 @@ class _MatchContentState extends State<_MatchContent>
       builder: (ctx) => OptionsSheet(
         isRaceMode: false,
         onAddPlayer: () => _openPlayerSheet(context),
-        onResetMatch: () => _resetMatch(context),
+        // It would leave an ended game with no scores.
+        onResetMatch: match.endedAt == null ? () => _resetMatch(context) : null,
         onNewGame: () => _startNewGame(context),
         onShowHistory: widget.onOpenHistory,
         onShowDetails: () => MatchDetailsScreen.open(context, match),

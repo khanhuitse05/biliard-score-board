@@ -3,11 +3,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:score_board/cubit/match_board_cubit.dart';
+import 'package:score_board/models/color.dart';
 import 'package:score_board/models/play_session.dart';
 import 'package:score_board/models/round.dart';
 import 'package:score_board/screens/match_details_screen.dart';
 import 'package:score_board/screens/match_screen.dart';
 import 'package:score_board/widgets/balance_pill.dart';
+import 'package:score_board/widgets/lock_button.dart';
 import 'package:score_board/widgets/player_column.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -40,6 +42,37 @@ Finder _tile(int i) => find.byType(PlayerColumn).at(i);
 
 PlayerColumn _tileWidget(WidgetTester tester, int i) =>
     tester.widget<PlayerColumn>(_tile(i));
+
+// Pumps by hand, since a running countdown would let pumpAndSettle end the
+// round.
+Future<void> _pumpSheet(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
+}
+
+/// Adds a player, or one with the suggested name when [name] is null.
+Future<void> _addPlayer(WidgetTester tester, String? name) async {
+  await tester.tap(find.byIcon(Icons.more_vert));
+  await _pumpSheet(tester);
+  await tester.tap(find.text('Add new player'));
+  await _pumpSheet(tester);
+  final button = name == null
+      ? find.widgetWithText(FilledButton, 'Add')
+      : find.text(name);
+  await tester.ensureVisible(button);
+  await tester.pump();
+  await tester.tap(button);
+  await _pumpSheet(tester);
+}
+
+Future<void> _removePlayer(WidgetTester tester, int i) async {
+  await tester.longPress(_tile(i));
+  await _pumpSheet(tester);
+  await tester.ensureVisible(find.text('Remove'));
+  await tester.pump();
+  await tester.tap(find.text('Remove'));
+  await _pumpSheet(tester);
+}
 
 Future<void> _finishTimers(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox());
@@ -247,18 +280,125 @@ void main() {
     });
 
     testWidgets('when removing', (tester) async {
-      final cubit = await openSheetAndAdvance(
-        tester,
-        () => openEditSheet(tester),
-      );
+      final cubit = await openSheetAndAdvance(tester, () async {
+        await _addPlayer(tester, 'Bino');
+        await tester.longPress(_tile(2));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      });
       await tester.ensureVisible(find.text('Remove'));
       await tester.pump();
       await tester.tap(find.text('Remove'));
       await tester.pump();
       expectRoundKept(cubit);
-      expect(cubit.state.currentMatch!.players.map((p) => p.id), ['p1']);
+      expect(cubit.state.currentMatch!.players.map((p) => p.id), ['p1', 'p2']);
       await _finishTimers(tester);
     });
+  });
+
+  testWidgets('another game opens unlocked', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    bool isLocked() =>
+        tester.widget<LockButton>(find.byType(LockButton)).isLocked;
+    await tester.tap(find.byType(LockButton));
+    await tester.pump();
+    expect(isLocked(), isTrue);
+
+    // Changes to the same game leave the lock alone.
+    final first = cubit.state.currentMatch!;
+    await cubit.editMatch(first.id, (m) => m.copyWith(tableRate: 100));
+    await tester.pump();
+    expect(isLocked(), isTrue);
+
+    await cubit.newMatch();
+    await tester.pump();
+    expect(isLocked(), isFalse);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('players never share a color while one is free', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    List<int> colors() => [
+      for (final p in cubit.state.currentMatch!.players) p.color.toARGB32(),
+    ];
+    await _addPlayer(tester, 'Bino');
+    await _removePlayer(tester, 0);
+    await _addPlayer(tester, 'Damy');
+    expect(colors().toSet(), hasLength(3));
+
+    // All nine suggested names can play at once.
+    await cubit.setDefaultPlayers([
+      for (final p in cubit.state.defaultPlayers) p.copyWith(inNewGame: true),
+    ]);
+    await cubit.newMatch();
+    expect(colors().toSet(), hasLength(9));
+    expect(
+      cubit.state.currentMatch!.players
+          .map((p) => playerChartColor(p.color))
+          .toSet(),
+      hasLength(9),
+    );
+    await _finishTimers(tester);
+  });
+
+  testWidgets('a cleared name keeps the old one', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    await tester.longPress(_tile(0));
+    await _pumpSheet(tester);
+    await tester.enterText(find.byType(TextField), ' ');
+    await tester.ensureVisible(find.text('Save'));
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await _pumpSheet(tester);
+    expect(cubit.state.currentMatch!.players.first.name, 'Player 1');
+    await _finishTimers(tester);
+  });
+
+  testWidgets('players added without a name get a free number', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    await _addPlayer(tester, null);
+    await _removePlayer(tester, 0);
+    await _addPlayer(tester, null);
+    expect(cubit.state.currentMatch!.players.map((p) => p.name), [
+      'Player 2',
+      'Player 3',
+      'Player 4',
+    ]);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('a player with points cannot be removed', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    await tester.tap(_tile(0));
+    await tester.tap(_tile(1), buttons: 2);
+    await tester.pump();
+    await _removePlayer(tester, 1);
+    expect(
+      find.text('Player 2 has points. Check out instead.'),
+      findsOneWidget,
+    );
+    expect(cubit.state.currentMatch!.players, hasLength(2));
+    await _finishTimers(tester);
+  });
+
+  testWidgets('an ended game offers no reset', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    expect(find.text('Reset match'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    await cubit.editMatch(
+      cubit.state.currentMatch!.id,
+      (m) => m.ended(DateTime.now()),
+    );
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    expect(find.text('Show history'), findsOneWidget);
+    expect(find.text('Reset match'), findsNothing);
+    await _finishTimers(tester);
   });
 
   testWidgets('resetting a race asks first', (tester) async {

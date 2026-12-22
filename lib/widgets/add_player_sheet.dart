@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 
 import '../cubit/match_board_cubit.dart';
 import '../models/default_player.dart';
+import '../models/color.dart';
 import '../models/match.dart';
 import '../models/play_session.dart';
 import '../models/player.dart';
@@ -19,7 +20,6 @@ class AddPlayerSheet extends StatefulWidget {
     super.key,
     required this.match,
     this.player,
-    required this.colorForIndex,
     required this.onSave,
     this.onRemove,
     this.onTogglePresence,
@@ -28,7 +28,6 @@ class AddPlayerSheet extends StatefulWidget {
 
   final MatchModel match;
   final Player? player;
-  final Color Function(int index) colorForIndex;
 
   /// Applies an edit to the latest version of the match, which may have moved
   /// on to a new round since this sheet opened.
@@ -70,11 +69,18 @@ class _AddPlayerSheetState extends State<AddPlayerSheet> {
     (p) => p.name == name && p.id != widget.player?.id,
   );
 
+  /// "Player 3" for the third player, or the next number nobody has.
+  static String _unusedName(List<Player> players) {
+    var number = players.length + 1;
+    while (players.any((p) => p.name == 'Player $number')) {
+      number++;
+    }
+    return 'Player $number';
+  }
+
   void _submit() {
     var name = _nameController.text.trim();
-    if (name.isEmpty) {
-      name = 'Player ${widget.match.players.length + 1}';
-    } else if (name.length > maxPlayerNameLength) {
+    if (name.length > maxPlayerNameLength) {
       name = name.substring(0, maxPlayerNameLength);
     }
 
@@ -83,20 +89,27 @@ class _AddPlayerSheetState extends State<AddPlayerSheet> {
         (match) => match.copyWith(
           players: [
             for (final p in match.players)
-              p.id == widget.player!.id ? p.copyWith(name: name) : p,
+              if (p.id == widget.player!.id && name.isNotEmpty)
+                p.copyWith(name: name)
+              else
+                p,
           ],
         ),
       );
     } else {
       final now = DateTime.now();
-      final newPlayer = Player(
-        id: now.microsecondsSinceEpoch.toString(),
-        name: name,
-        color: widget.colorForIndex(widget.match.players.length),
-        sessions: [if (!widget.match.isRaceMode) PlaySession(checkIn: now)],
-      );
       widget.onSave(
-        (match) => match.copyWith(players: [...match.players, newPlayer]),
+        (match) => match.copyWith(
+          players: [
+            ...match.players,
+            Player(
+              id: now.microsecondsSinceEpoch.toString(),
+              name: name.isEmpty ? _unusedName(match.players) : name,
+              color: nextPlayerColor(match.players.map((p) => p.color)),
+              sessions: [if (!match.isRaceMode) PlaySession(checkIn: now)],
+            ),
+          ],
+        ),
       );
     }
     if (mounted) Navigator.of(context).pop();

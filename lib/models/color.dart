@@ -9,7 +9,20 @@ const List<Color> kPlayerColors = <Color>[
   Colors.teal,
   Colors.indigo,
   Colors.orange,
+  Colors.pink,
+  Color(0xFF827717), // Olive
 ];
+
+/// The color for a player joining others who already use [used]. Repeats one
+/// only when all are taken, starting with the least used.
+Color nextPlayerColor(Iterable<Color> used) {
+  final counts = <int, int>{};
+  for (final color in used) {
+    counts.update(color.toARGB32(), (n) => n + 1, ifAbsent: () => 1);
+  }
+  int countOf(Color color) => counts[color.toARGB32()] ?? 0;
+  return kPlayerColors.reduce((a, b) => countOf(b) < countOf(a) ? b : a);
+}
 
 /// Diagonal gradient used to fill a player's tile.
 LinearGradient playerGradient(Color base) {
@@ -36,6 +49,8 @@ const List<Color> _kPlayerChartColors = <Color>[
   Color(0xFF00A8A0),
   Color(0xFF9887EF),
   Color(0xFFDB860F),
+  Color(0xFFF0287A),
+  Color(0xFF607800),
 ];
 
 /// The chart line color for a player whose tile uses [tileColor].
