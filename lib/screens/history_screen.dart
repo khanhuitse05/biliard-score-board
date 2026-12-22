@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../models/match.dart';
+import 'match_details_screen.dart';
 
 class HistoryScreen extends StatelessWidget {
   const HistoryScreen({
@@ -112,7 +113,16 @@ class HistoryScreen extends StatelessWidget {
                 ],
               ),
             ),
-            trailing: const Icon(Icons.chevron_right),
+            trailing: isRace
+                ? const Icon(Icons.chevron_right)
+                : IconButton(
+                    tooltip: 'Game details',
+                    icon: const Icon(Icons.insights_rounded),
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      MatchDetailsScreen.open(context, match);
+                    },
+                  ),
             onTap: () {
               HapticFeedback.selectionClick();
               Navigator.of(context).pop(match);

@@ -1,8 +1,13 @@
-import 'package:flutter/material.dart';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
 import '../models/match.dart';
+import '../models/play_session.dart';
 import '../models/player.dart';
+import '../utils/format.dart';
 
 /// Default names the user can quick-select when adding/editing a player.
 const defaultPlayerNames = [
@@ -25,6 +30,8 @@ class AddPlayerSheet extends StatefulWidget {
     required this.colorForIndex,
     required this.onSave,
     this.onRemove,
+    this.onTogglePresence,
+    this.checkOutBlockedReason,
   });
 
   final MatchModel match;
@@ -32,6 +39,13 @@ class AddPlayerSheet extends StatefulWidget {
   final Color Function(int index) colorForIndex;
   final void Function(MatchModel updated) onSave;
   final void Function(MatchModel updated)? onRemove;
+
+  /// Checks the player in or out, keeping the name typed so far. Null hides
+  /// the check in section.
+  final void Function(String name)? onTogglePresence;
+
+  /// Why the player cannot check out right now, or null when they can.
+  final String? checkOutBlockedReason;
 
   @override
   State<AddPlayerSheet> createState() => _AddPlayerSheetState();
@@ -68,10 +82,12 @@ class _AddPlayerSheetState extends State<AddPlayerSheet> {
           .toList();
       widget.onSave(widget.match.copyWith(players: updatedPlayers));
     } else {
+      final now = DateTime.now();
       final newPlayer = Player(
-        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        id: now.microsecondsSinceEpoch.toString(),
         name: name,
         color: widget.colorForIndex(widget.match.players.length),
+        sessions: [if (!widget.match.isRaceMode) PlaySession(checkIn: now)],
       );
       final updatedPlayers = [...widget.match.players, newPlayer];
       widget.onSave(widget.match.copyWith(players: updatedPlayers));
@@ -79,14 +95,73 @@ class _AddPlayerSheetState extends State<AddPlayerSheet> {
     if (mounted) Navigator.of(context).pop();
   }
 
+  void _togglePresence() {
+    HapticFeedback.mediumImpact();
+    final typed = _nameController.text.trim();
+    widget.onTogglePresence!(typed.isEmpty ? widget.player!.name : typed);
+    Navigator.of(context).pop();
+  }
+
+  Widget _buildPresence(BuildContext context) {
+    final player = widget.player!;
+    final out = player.isCheckedOut;
+    final blockedReason = out ? null : widget.checkOutBlockedReason;
+    final scheme = Theme.of(context).colorScheme;
+    final time = DateFormat('HH:mm');
+    final session = player.sessions.last;
+    final played = formatPlayTime(widget.match.playTimeFor(player));
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        spacing: 12,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 2,
+              children: [
+                Text(
+                  out
+                      ? 'Out at ${time.format(session.checkOut!.toLocal())}'
+                      : 'In since ${time.format(session.checkIn.toLocal())}',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                Text(
+                  blockedReason ?? 'Total time $played',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: blockedReason == null
+                        ? scheme.onSurfaceVariant
+                        : scheme.error,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          FilledButton.tonalIcon(
+            onPressed: blockedReason == null ? _togglePresence : null,
+            icon: Icon(out ? Icons.login_rounded : Icons.logout_rounded),
+            label: Text(out ? 'Check in' : 'Check out'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
     return Padding(
       padding: EdgeInsets.only(
         left: 16,
         right: 16,
         top: 16,
-        bottom: MediaQuery.of(context).viewInsets.bottom,
+        bottom: math.max(media.viewInsets.bottom, media.padding.bottom),
       ),
       child: SingleChildScrollView(
         child: Column(
@@ -100,6 +175,10 @@ class _AddPlayerSheetState extends State<AddPlayerSheet> {
               ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 16),
+            if (_isEdit && widget.onTogglePresence != null) ...[
+              _buildPresence(context),
+              const SizedBox(height: 16),
+            ],
             TextField(
               controller: _nameController,
               maxLength: 16,

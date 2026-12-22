@@ -1,5 +1,28 @@
-import 'package:flutter/material.dart';
+import 'dart:math';
+
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+
+import '../utils/format.dart';
+
+const _balancedTexts = [
+  'Balanced!',
+  'All square!',
+  'Bú',
+  'Anh xin',
+  'Perfect!',
+  'Của thầy',
+];
+
+/// Kept between rounds so the same text never shows twice in a row.
+int _lastBalancedText = -1;
+
+String _nextBalancedText() {
+  var next = Random().nextInt(_balancedTexts.length);
+  if (next == _lastBalancedText) next = (next + 1) % _balancedTexts.length;
+  _lastBalancedText = next;
+  return _balancedTexts[next];
+}
 
 class BalancePill extends StatefulWidget {
   const BalancePill({
@@ -23,6 +46,7 @@ class _BalancePillState extends State<BalancePill>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulseController;
   late final Animation<double> _pulseAnimation;
+  String _balancedText = _nextBalancedText();
 
   @override
   void initState() {
@@ -44,6 +68,9 @@ class _BalancePillState extends State<BalancePill>
   void didUpdateWidget(covariant BalancePill oldWidget) {
     super.didUpdateWidget(oldWidget);
     final isInvalid = widget.hasChanges && widget.roundTotal != 0;
+    if (oldWidget.roundTotal != 0 && widget.roundTotal == 0) {
+      _balancedText = _nextBalancedText();
+    }
     if (isInvalid && !_pulseController.isAnimating) {
       _pulseController.repeat(reverse: true);
     } else if (!isInvalid && _pulseController.isAnimating) {
@@ -63,22 +90,18 @@ class _BalancePillState extends State<BalancePill>
     final hasChanges = widget.hasChanges;
     final roundTotal = widget.roundTotal;
     final isInvalid = hasChanges && roundTotal != 0;
-    if (!isInvalid) {
-      return SizedBox();
-    }
+    if (!hasChanges) return const SizedBox.shrink();
 
-    final Color bgColor;
-    final Color borderColor;
-    final Color textColor;
-    final IconData icon;
-    final String label;
-
-    final diffSign = roundTotal > 0 ? '+$roundTotal' : '$roundTotal';
-    bgColor = Colors.red.withValues(alpha: 0.28);
-    borderColor = Colors.redAccent.withValues(alpha: 0.85);
-    textColor = const Color(0xFFFF5252);
-    icon = Icons.error_outline_rounded;
-    label = 'DIFF: $diffSign';
+    final accent = isInvalid ? Colors.redAccent : const Color(0xFF69F0AE);
+    final bgColor = isInvalid
+        ? Colors.red.withValues(alpha: 0.28)
+        : const Color(0xE60B3D2A);
+    final borderColor = accent.withValues(alpha: 0.85);
+    final textColor = isInvalid ? const Color(0xFFFF5252) : accent;
+    final icon = isInvalid
+        ? Icons.error_outline_rounded
+        : Icons.check_circle_rounded;
+    final label = isInvalid ? 'DIFF: ${formatDelta(roundTotal)}' : _balancedText;
 
     return GestureDetector(
       onTap: widget.onTap == null
@@ -106,7 +129,7 @@ class _BalancePillState extends State<BalancePill>
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.red.withValues(alpha: 0.25),
+                color: accent.withValues(alpha: 0.25),
                 blurRadius: 8,
                 spreadRadius: 1,
               ),
@@ -117,20 +140,24 @@ class _BalancePillState extends State<BalancePill>
             children: [
               Icon(icon, size: 16, color: textColor),
               const SizedBox(width: 6),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 200),
-                transitionBuilder: (child, animation) {
-                  return FadeTransition(opacity: animation, child: child);
-                },
-                child: Text(
-                  label,
-                  key: ValueKey<String>(label),
-                  style: TextStyle(
-                    color: textColor,
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 0.5,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+              Flexible(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 200),
+                  transitionBuilder: (child, animation) {
+                    return FadeTransition(opacity: animation, child: child);
+                  },
+                  child: Text(
+                    label,
+                    key: ValueKey<String>(label),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.5,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
               ),

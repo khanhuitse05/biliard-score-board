@@ -50,3 +50,6 @@ app.*.map.json
 
 play-store-credentials.json
 .agents/
+
+# Personal review notes
+/REVIEW.md

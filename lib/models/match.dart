@@ -1,8 +1,13 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import 'charge.dart';
 import 'color.dart';
+import 'play_session.dart';
 import 'player.dart';
 import 'round.dart';
+
+/// What a point is worth unless changed, in cents.
+const kDefaultPointValue = 1000;
 
 enum GameMode {
   zeroSum,
@@ -27,6 +32,9 @@ class MatchModel {
     required this.rounds,
     this.gameMode = GameMode.zeroSum,
     this.raceTarget = 7,
+    this.tableRate = 0,
+    this.pointValue = kDefaultPointValue,
+    this.charges = const [],
   });
 
   final String id;
@@ -37,16 +45,102 @@ class MatchModel {
   final GameMode gameMode;
   final int raceTarget;
 
+  /// Price of the table per hour in cents, or 0 when it is not charged.
+  final int tableRate;
+
+  /// What each point is worth in cents, or 0 when not playing for money.
+  final int pointValue;
+
+  /// Items players owe besides the table, oldest first.
+  final List<Charge> charges;
+
   DateTime? get effectiveEndTime {
     if (endedAt != null) return endedAt;
     if (raceWinner != null && rounds.isNotEmpty) {
       return rounds.last.createdAt;
     }
+    if (!isRaceMode &&
+        players.isNotEmpty &&
+        players.every((p) => p.isCheckedOut)) {
+      // Everyone has left the table, so the clock stops with the last one.
+      return players
+          .map((p) => p.sessions.last.checkOut!)
+          .reduce((a, b) => a.isAfter(b) ? a : b);
+    }
     return null;
   }
 
-  Duration get duration {
-    final end = effectiveEndTime ?? DateTime.now();
+  /// How long [player] has been at the table, breaks excluded.
+  Duration playTimeFor(Player player, {DateTime? now}) =>
+      _unionOf(player.sessions, effectiveEndTime ?? now ?? DateTime.now());
+
+  /// Time during which at least one of the [sessions] was running.
+  static Duration _unionOf(List<PlaySession> sessions, DateTime openEnd) {
+    final sorted = [...sessions]
+      ..sort((a, b) => a.checkIn.compareTo(b.checkIn));
+    var total = Duration.zero;
+    DateTime? coveredUntil;
+    for (final session in sorted) {
+      final end = session.checkOut ?? openEnd;
+      final start = coveredUntil != null && coveredUntil.isAfter(session.checkIn)
+          ? coveredUntil
+          : session.checkIn;
+      if (end.isAfter(start)) {
+        total += end.difference(start);
+        coveredUntil = end;
+      }
+    }
+    return total;
+  }
+
+  /// Checks [playerId] in when they are out, and out when they are in.
+  MatchModel togglePresence(String playerId, DateTime now) {
+    return copyWith(
+      players: [
+        for (final p in players)
+          if (p.id != playerId)
+            p
+          else if (p.isCheckedOut)
+            p.checkedIn(now)
+          else
+            p.checkedOut(now),
+      ],
+    );
+  }
+
+  /// Stops the clock at [now], or when the last player left if that was before.
+  MatchModel ended(DateTime now) => endedAt != null
+      ? this
+      : copyWith(endedAt: effectiveEndTime ?? now);
+
+  /// Reopens an ended match, so play can continue from [now].
+  ///
+  /// The time since it ended is a break for everyone still checked in, unless
+  /// [countGap] says they were playing all along.
+  MatchModel resumed(DateTime now, {bool countGap = false}) {
+    final end = endedAt;
+    if (end == null || isRaceMode) return this;
+    if (countGap) return copyWith(clearEndedAt: true);
+    return copyWith(
+      clearEndedAt: true,
+      players: [
+        for (final p in players)
+          p.isCheckedOut ? p : p.checkedOut(end).checkedIn(now),
+      ],
+    );
+  }
+
+  Duration get duration => durationAt(DateTime.now());
+
+  /// Length of the match, with [now] as its end while it is still running.
+  Duration durationAt(DateTime now) {
+    if (!isRaceMode) {
+      return _unionOf(
+        [for (final p in players) ...p.sessions],
+        effectiveEndTime ?? now,
+      );
+    }
+    final end = effectiveEndTime ?? now;
     final d = end.difference(createdAt);
     return d.isNegative ? Duration.zero : d;
   }
@@ -74,12 +168,17 @@ class MatchModel {
     return null;
   }
 
-  factory MatchModel.createDefault() {
+  factory MatchModel.createDefault({
+    int tableRate = 0,
+    int pointValue = kDefaultPointValue,
+  }) {
     final now = DateTime.now();
     return MatchModel(
       id: now.microsecondsSinceEpoch.toString(),
       createdAt: now,
       gameMode: GameMode.zeroSum,
+      tableRate: tableRate,
+      pointValue: pointValue,
       players: [
         Player(
           id: 'p1',
@@ -87,6 +186,7 @@ class MatchModel {
           color: kPlayerColors.isNotEmpty
               ? kPlayerColors[0]
               : const Color(0xFF9C27B0),
+          sessions: [PlaySession(checkIn: now)],
         ),
         Player(
           id: 'p2',
@@ -94,6 +194,7 @@ class MatchModel {
           color: kPlayerColors.length > 1
               ? kPlayerColors[1]
               : const Color(0xFF2196F3),
+          sessions: [PlaySession(checkIn: now)],
         ),
       ],
       rounds: [],
@@ -132,6 +233,9 @@ class MatchModel {
     List<RoundModel>? rounds,
     GameMode? gameMode,
     int? raceTarget,
+    int? tableRate,
+    int? pointValue,
+    List<Charge>? charges,
   }) {
     return MatchModel(
       id: id ?? this.id,
@@ -141,6 +245,9 @@ class MatchModel {
       rounds: rounds ?? this.rounds,
       gameMode: gameMode ?? this.gameMode,
       raceTarget: raceTarget ?? this.raceTarget,
+      tableRate: tableRate ?? this.tableRate,
+      pointValue: pointValue ?? this.pointValue,
+      charges: charges ?? this.charges,
     );
   }
 
@@ -153,6 +260,10 @@ class MatchModel {
       'rounds': rounds.map((r) => r.toJson()).toList(growable: false),
       'gameMode': gameMode.name,
       'raceTarget': raceTarget,
+      if (tableRate > 0) 'tableRateCents': tableRate,
+      'pointValueCents': pointValue,
+      if (charges.isNotEmpty)
+        'chargesInCents': charges.map((c) => c.toJson()).toList(growable: false),
     };
   }
 
@@ -166,19 +277,59 @@ class MatchModel {
     final endedAtStr = json['endedAt'] as String?;
     final endedAt = endedAtStr != null ? DateTime.parse(endedAtStr) : null;
 
+    final createdAt = DateTime.parse(json['createdAt'] as String);
+
     return MatchModel(
       id: json['id'] as String,
-      createdAt: DateTime.parse(json['createdAt'] as String),
+      createdAt: createdAt,
       endedAt: endedAt,
       players: (json['players'] as List<dynamic>)
           .map((e) => Player.fromJson(e as Map<String, dynamic>))
+          .map(
+            (p) => gameMode == GameMode.zeroSum && p.sessions.isEmpty
+                ? p.checkedIn(_legacyCheckIn(p, createdAt))
+                : p,
+          )
           .toList(),
       rounds: (json['rounds'] as List<dynamic>)
           .map((e) => RoundModel.fromJson(e as Map<String, dynamic>))
           .toList(),
       gameMode: gameMode,
       raceTarget: raceTarget,
+      tableRate: (json['tableRateCents'] as num?)?.toInt() ?? 0,
+      pointValue:
+          (json['pointValueCents'] as num?)?.toInt() ?? kDefaultPointValue,
+      charges: [
+        for (final c in json['chargesInCents'] as List<dynamic>? ?? const [])
+          Charge.fromJson(c as Map<String, dynamic>),
+      ],
     );
+  }
+
+  /// Adds [charge], or replaces the one with the same id.
+  MatchModel withCharge(Charge charge) {
+    final index = charges.indexWhere((c) => c.id == charge.id);
+    return copyWith(
+      charges: index < 0
+          ? [...charges, charge]
+          : ([...charges]..[index] = charge),
+    );
+  }
+
+  MatchModel withoutCharge(String chargeId) => copyWith(
+    charges: [
+      for (final c in charges)
+        if (c.id != chargeId) c,
+    ],
+  );
+
+  /// Matches saved before check in existed have no sessions. Players added
+  /// mid-match used their creation time as id, so it tells when they joined.
+  static DateTime _legacyCheckIn(Player player, DateTime createdAt) {
+    final micros = int.tryParse(player.id);
+    if (micros == null) return createdAt;
+    final joined = DateTime.fromMicrosecondsSinceEpoch(micros);
+    return joined.isAfter(createdAt) ? joined : createdAt;
   }
 
   int scoreFor(String playerId) {

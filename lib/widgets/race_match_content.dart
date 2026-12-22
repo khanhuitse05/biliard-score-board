@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -12,6 +12,7 @@ import '../models/round.dart';
 import 'add_player_sheet.dart';
 import 'lock_button.dart';
 import 'lock_toast.dart';
+import 'new_game_dialog.dart';
 import 'options_sheet.dart';
 import 'race_target_dialog.dart';
 
@@ -224,11 +225,21 @@ class _RaceMatchContentState extends State<RaceMatchContent> {
     );
   }
 
-  void _startNewRace(BuildContext context) {
-    _isLocked = false;
-    _isCountingDown = false;
-    _countdownResetTrigger++;
-    context.read<MatchBoardCubit>().newRaceMatch(raceTarget: match.raceTarget);
+  Future<void> _startNewGame(BuildContext context) async {
+    final raceTarget = match.raceTarget;
+    final mode = await NewGameDialog.show(context);
+    if (mode == null || !context.mounted) return;
+
+    final cubit = context.read<MatchBoardCubit>();
+    switch (mode) {
+      case GameMode.zeroSum:
+        await cubit.newMatch();
+      case GameMode.raceToRacks:
+        _isLocked = false;
+        _isCountingDown = false;
+        _countdownResetTrigger++;
+        await cubit.newRaceMatch(raceTarget: raceTarget);
+    }
   }
 
   void _openTargetDialog(BuildContext context) {
@@ -277,8 +288,7 @@ class _RaceMatchContentState extends State<RaceMatchContent> {
         isRaceMode: true,
         onAddPlayer: () {},
         onResetMatch: () => _rematch(context),
-        onNewMatch: () => context.read<MatchBoardCubit>().newMatch(),
-        onNewRace: () => _startNewRace(context),
+        onNewGame: () => _startNewGame(context),
         onShowHistory: widget.onOpenHistory,
       ),
     );

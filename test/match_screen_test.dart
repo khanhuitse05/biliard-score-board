@@ -1,0 +1,380 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:score_board/cubit/match_board_cubit.dart';
+import 'package:score_board/models/play_session.dart';
+import 'package:score_board/screens/match_details_screen.dart';
+import 'package:score_board/screens/match_screen.dart';
+import 'package:score_board/widgets/balance_pill.dart';
+import 'package:score_board/widgets/player_column.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _notch = EdgeInsets.fromLTRB(59, 0, 59, 21);
+const _screen = Size(844, 390);
+
+Future<MatchBoardCubit> _pumpBoard(WidgetTester tester) async {
+  SharedPreferences.setMockInitialValues({});
+  tester.view
+    ..physicalSize = _screen
+    ..devicePixelRatio = 1
+    ..padding = const FakeViewPadding(left: 59, right: 59, bottom: 21);
+  addTearDown(tester.view.reset);
+
+  final cubit = MatchBoardCubit();
+  await cubit.load();
+  addTearDown(cubit.close);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: BlocProvider.value(
+        value: cubit,
+        child: MatchScreen(onOpenHistory: () {}),
+      ),
+    ),
+  );
+  return cubit;
+}
+
+Finder _tile(int i) => find.byType(PlayerColumn).at(i);
+
+PlayerColumn _tileWidget(WidgetTester tester, int i) =>
+    tester.widget<PlayerColumn>(_tile(i));
+
+Future<void> _finishTimers(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox());
+  await tester.pump(const Duration(seconds: 3));
+}
+
+void main() {
+  testWidgets('names and scores stay inside the safe area', (tester) async {
+    await _pumpBoard(tester);
+    final safe = _notch.deflateRect(Offset.zero & _screen);
+
+    for (final text in ['Player 1', 'Player 2']) {
+      final rect = tester.getRect(find.text(text));
+      expect(safe.contains(rect.topLeft), isTrue, reason: '$text $rect');
+      expect(rect.bottom, lessThanOrEqualTo(safe.bottom));
+    }
+    for (final score in find.text('0').evaluate()) {
+      final box = score.renderObject! as RenderBox;
+      final rect = box.localToGlobal(Offset.zero) & box.size;
+      expect(rect.left, greaterThanOrEqualTo(safe.left));
+      expect(rect.right, lessThanOrEqualTo(safe.right));
+    }
+    // The colored background still reaches the edges.
+    expect(tester.getRect(_tile(0)).left, 0);
+    expect(tester.getRect(_tile(1)).right, _screen.width);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('a balanced round shows a text and cheers the top scorer', (
+    tester,
+  ) async {
+    await _pumpBoard(tester);
+    await tester.tap(_tile(0));
+    await tester.pump();
+    expect(find.text('DIFF: +1'), findsOneWidget);
+
+    await tester.tap(_tile(1), buttons: 2);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('DIFF'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(BalancePill),
+        matching: find.byIcon(Icons.check_circle_rounded),
+      ),
+      findsOneWidget,
+    );
+    expect(_tileWidget(tester, 0).cheering, isFalse);
+
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(_tileWidget(tester, 0).cheering, isTrue);
+    expect(_tileWidget(tester, 1).cheering, isFalse);
+
+    // Any further change ends the celebration.
+    await tester.tap(_tile(0));
+    await tester.pump();
+    expect(_tileWidget(tester, 0).cheering, isFalse);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('taps in quick succession all count', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    await tester.tap(_tile(0));
+    await tester.tap(_tile(0));
+    await tester.tap(_tile(1), buttons: 2);
+    expect(cubit.state.currentMatch!.scoreFor('p1'), 2);
+    expect(cubit.state.currentMatch!.scoreFor('p2'), -1);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('a checked out player keeps their score until back in', (
+    tester,
+  ) async {
+    final cubit = await _pumpBoard(tester);
+
+    await tester.longPress(_tile(0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check out'));
+    await tester.pumpAndSettle();
+    expect(find.text('OUT'), findsOneWidget);
+
+    await tester.tap(_tile(0));
+    await tester.pump();
+    expect(cubit.state.currentMatch!.scoreFor('p1'), 0);
+    expect(find.textContaining('is out'), findsOneWidget);
+
+    await tester.longPress(_tile(0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check in'));
+    await tester.pumpAndSettle();
+    expect(find.text('OUT'), findsNothing);
+
+    await tester.tap(_tile(0));
+    await tester.pump();
+    expect(cubit.state.currentMatch!.scoreFor('p1'), 1);
+
+    // Leaving now would freeze a score the open round may need to correct.
+    await tester.longPress(_tile(0));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Balance this round first'), findsOneWidget);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('game details open from the options sheet', (tester) async {
+    await _pumpBoard(tester);
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Game details'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MatchDetailsScreen), findsOneWidget);
+    expect(find.text('Charges'), findsOneWidget);
+    expect(find.text('In – out'), findsOneWidget);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('a player added during a game is checked in', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    final before = DateTime.now();
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add new player'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bino'));
+    await tester.pumpAndSettle();
+
+    final added = cubit.state.currentMatch!.players.last;
+    expect(added.name, 'Bino');
+    expect(added.sessions.single.isOpen, isTrue);
+    expect(added.sessions.single.checkIn.isBefore(before), isFalse);
+
+    // Their sheet shows when they came in, and lets them check out.
+    await tester.longPress(_tile(2));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check out'));
+    await tester.pumpAndSettle();
+    expect(cubit.state.currentMatch!.players.last.isCheckedOut, isTrue);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('game details open from the round history', (tester) async {
+    await _pumpBoard(tester);
+    // Round history needs a saved round to list.
+    await tester.tap(_tile(0));
+    await tester.pump();
+    await tester.tap(find.text('LOG 1'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('Details'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(MatchDetailsScreen), findsOneWidget);
+    expect(find.text('Round history'), findsNothing);
+    await _finishTimers(tester);
+  });
+
+  Future<void> openDetails(WidgetTester tester) async {
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Game details'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('ending a game stops scoring until it is resumed', (
+    tester,
+  ) async {
+    final cubit = await _pumpBoard(tester);
+    await openDetails(tester);
+
+    await tester.tap(find.text('End game'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(cubit.state.currentMatch!.endedAt, isNull);
+
+    await tester.tap(find.text('End game'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'End game'));
+    await tester.pumpAndSettle();
+    final endedAt = cubit.state.currentMatch!.endedAt;
+    expect(endedAt, isNotNull);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(_tile(0));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.textContaining('Game ended.'), findsOneWidget);
+    expect(cubit.state.currentMatch!.rounds, isEmpty);
+    expect(cubit.state.currentMatch!.endedAt, endedAt);
+    await tester.pumpAndSettle(const Duration(seconds: 4));
+
+    // Undone right away, so there is nothing to ask.
+    await openDetails(tester);
+    await tester.tap(find.text('Resume game'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(cubit.state.currentMatch!.endedAt, isNull);
+    expect(find.text('End game'), findsOneWidget);
+    await _finishTimers(tester);
+  });
+
+  for (final (answer, minutes) in [
+    ('Yes, count it', 120),
+    ('No, it was a break', 90),
+  ]) {
+    testWidgets('resuming later asks about the gap: $answer', (tester) async {
+      final cubit = await _pumpBoard(tester);
+      final now = DateTime.now();
+      final started = now.subtract(const Duration(minutes: 120));
+      final match = cubit.state.currentMatch!;
+      await cubit.updateMatch(
+        match.copyWith(
+          createdAt: started,
+          endedAt: now.subtract(const Duration(minutes: 30)),
+          players: [
+            for (final p in match.players)
+              p.copyWith(sessions: [PlaySession(checkIn: started)]),
+          ],
+        ),
+      );
+      await tester.pump();
+      await openDetails(tester);
+      await tester.tap(find.text('Resume game'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('ended 30m ago'), findsOneWidget);
+      await tester.tap(find.text(answer));
+      await tester.pumpAndSettle();
+      final resumed = cubit.state.currentMatch!;
+      expect(resumed.endedAt, isNull);
+      expect(resumed.durationAt(DateTime.now()).inMinutes, minutes);
+      await _finishTimers(tester);
+    });
+  }
+
+  testWidgets('the whole details page is saved as an image', (tester) async {
+    await _pumpBoard(tester);
+    final calls = <MethodCall>[];
+    const channel = MethodChannel('gal');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call);
+      return call.method == 'putImageBytes' ? null : true;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    await openDetails(tester);
+    await tester.tap(find.text('Save image'));
+    // Encoding the image needs real time to pass between frames.
+    for (var i = 0; i < 50 && find.byType(SnackBar).evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(find.text('Saved to your gallery'), findsOneWidget);
+
+    final saved = calls.singleWhere((c) => c.method == 'putImageBytes');
+    final png = ByteData.sublistView(
+      (saved.arguments as Map)['bytes'] as Uint8List,
+    );
+    // Width and height from the PNG header, at two pixels per point.
+    expect(png.getUint32(16), 1520);
+    expect(png.getUint32(20), greaterThan(_screen.height * 2));
+    await _finishTimers(tester);
+  });
+
+  testWidgets('table price and items add up in game details', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    // Two hours in, so the table fee is known.
+    final started = DateTime.now().subtract(const Duration(hours: 2));
+    final match = cubit.state.currentMatch!;
+    await cubit.updateMatch(
+      match.copyWith(
+        createdAt: started,
+        players: [
+          for (final p in match.players)
+            p.copyWith(sessions: [PlaySession(checkIn: started)]),
+        ],
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Game details'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Set price'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(r'$60'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(cubit.state.currentMatch!.tableRate, 6000);
+    expect(find.text(r'-$60'), findsNWidgets(2));
+
+    await tester.ensureVisible(find.byTooltip(RegExp('^Add a charge for')).first);
+    await tester.tap(find.byTooltip(RegExp('^Add a charge for')).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Meal'));
+    await tester.tap(find.text(r'+$20'));
+    await tester.tap(find.text(r'+$20'));
+    await tester.tap(find.text(r'+$5'));
+    await tester.pump();
+    await tester.ensureVisible(find.text('Add'));
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(find.text(r'Meal  $45'), findsOneWidget);
+    expect(find.text(r'-$105'), findsOneWidget);
+    // Everyone has a points pill, even at 0.
+    expect(find.text(r'Points 0  $0'), findsNWidgets(2));
+    expect(find.text(r'Table 2h 0m  $60'), findsNWidgets(2));
+    // The total.
+    expect(find.text(r'$165'), findsOneWidget);
+
+    await tester.ensureVisible(find.text(r'Meal  $45'));
+    await tester.tap(find.text(r'Meal  $45'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Remove'));
+    await tester.tap(find.text('Remove'));
+    await tester.pumpAndSettle();
+    expect(cubit.state.currentMatch!.charges, isEmpty);
+
+    expect(find.text(r'$10/point'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Edit point value'));
+    await tester.tap(find.byTooltip('Edit point value'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '2,5');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(cubit.state.currentMatch!.pointValue, 250);
+    expect(find.text(r'$2.50/point'), findsOneWidget);
+    await _finishTimers(tester);
+  });
+}

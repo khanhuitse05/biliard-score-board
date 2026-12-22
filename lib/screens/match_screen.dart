@@ -1,7 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:auto_size_text/auto_size_text.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -15,12 +16,14 @@ import '../widgets/add_player_sheet.dart';
 import '../widgets/balance_pill.dart';
 import '../widgets/lock_button.dart';
 import '../widgets/lock_toast.dart';
+import '../widgets/new_game_dialog.dart';
 import '../widgets/options_sheet.dart';
 import '../widgets/player_column.dart';
 import '../widgets/race_match_content.dart';
 import '../widgets/reset_match_dialog.dart';
 import '../widgets/round_button.dart';
 import '../widgets/round_history_sheet.dart';
+import 'match_details_screen.dart';
 
 class MatchScreen extends StatelessWidget {
   const MatchScreen({super.key, required this.onOpenHistory});
@@ -69,6 +72,11 @@ class _MatchContentState extends State<_MatchContent>
   /// When true, all score editing and player management is disabled.
   bool _isLocked = false;
 
+  /// Players celebrated as top scorers of the balanced round. They keep their
+  /// trophy until the next score change.
+  Set<String> _cheeringIds = const {};
+  Timer? _cheerTimer;
+
   late final AnimationController _errorFlashController;
   late final Animation<double> _errorFlashAnimation;
   Timer? _errorFlashTimer;
@@ -86,7 +94,14 @@ class _MatchContentState extends State<_MatchContent>
   }
 
   @override
+  void didUpdateWidget(covariant _MatchContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.match.id != oldWidget.match.id) _stopCheering();
+  }
+
+  @override
   void dispose() {
+    _cheerTimer?.cancel();
     _errorFlashTimer?.cancel();
     _errorFlashController.dispose();
     super.dispose();
@@ -112,6 +127,37 @@ class _MatchContentState extends State<_MatchContent>
     context.read<MatchBoardCubit>().updateMatch(updated);
   }
 
+  void _stopCheering() {
+    _cheerTimer?.cancel();
+    _cheeringIds = const {};
+  }
+
+  void _cheer(RoundModel round) {
+    final best = round.entries.fold(0, (max, e) => math.max(max, e.delta));
+    if (best == 0) return;
+    setState(() {
+      _cheeringIds = {
+        for (final e in round.entries)
+          if (e.delta == best) e.playerId,
+      };
+    });
+  }
+
+  /// Waits a moment before cheering, since scores also pass through balanced
+  /// totals while they are still being entered.
+  void _scheduleCheer(RoundModel round) {
+    if (round.roundTotal != 0) return;
+    _cheerTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) _cheer(round);
+    });
+  }
+
+  void _showEndedToast(BuildContext context) => showToast(
+    context,
+    'Game ended. Resume it in Game details.',
+    duration: const Duration(seconds: 3),
+  );
+
   void _changeScore(BuildContext context, Player player, int delta) {
     // Stop any ongoing error flash immediately when user edits the score
     _errorFlashTimer?.cancel();
@@ -123,6 +169,21 @@ class _MatchContentState extends State<_MatchContent>
       _triggerLockFlicker();
       return;
     }
+    if (this.match.endedAt != null) {
+      _showEndedToast(context);
+      return;
+    }
+    if (player.isCheckedOut) {
+      showToast(context, '${player.name} is out. Hold to check in.');
+      return;
+    }
+    _stopCheering();
+    // Two taps can land in one frame, before this widget gets the new match.
+    final match = context
+        .read<MatchBoardCubit>()
+        .state
+        .currentMatch!
+        .ensureCurrentRound();
     final rounds = List<RoundModel>.from(match.rounds);
     RoundModel current;
     if (rounds.isEmpty) {
@@ -159,6 +220,7 @@ class _MatchContentState extends State<_MatchContent>
 
     // Schedule error flash: wait 2s, then flash red if round is still invalid
     _scheduleErrorFlash(updatedMatch);
+    _scheduleCheer(updatedRound);
   }
 
   void _scheduleErrorFlash(MatchModel updatedMatch) {
@@ -203,9 +265,16 @@ class _MatchContentState extends State<_MatchContent>
     final newRound = RoundModel(
       index: nextIndex,
       entries: [],
-      createdAt: DateTime.now(),
+      // The game may have been ended while the countdown was running.
+      createdAt: currentMatch.endedAt ?? DateTime.now(),
     );
     _update(context, currentMatch.copyWith(rounds: [...rounds, newRound]));
+
+    // The round can be confirmed before the cheer had time to start.
+    if (_cheeringIds.isEmpty) {
+      _cheerTimer?.cancel();
+      _cheer(lastRound);
+    }
 
     // Auto-lock after round auto-advances
     setState(() {
@@ -280,19 +349,32 @@ class _MatchContentState extends State<_MatchContent>
 
     if (confirmed == true && context.mounted) {
       _countdownResetTrigger++;
+      _stopCheering();
       _update(context, match.copyWith(rounds: []));
     }
   }
 
-  Future<void> _startNewMatch(BuildContext context) async {
-    await context.read<MatchBoardCubit>().newMatch();
+  Future<void> _startNewGame(BuildContext context) async {
+    final mode = await NewGameDialog.show(context);
+    if (mode == null || !context.mounted) return;
+
+    final cubit = context.read<MatchBoardCubit>();
+    switch (mode) {
+      case GameMode.zeroSum:
+        await cubit.newMatch();
+      case GameMode.raceToRacks:
+        await cubit.newRaceMatch();
+    }
   }
 
   Future<void> _showRoundHistory(BuildContext context) async {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => RoundHistorySheet(match: match),
+      builder: (ctx) => RoundHistorySheet(
+        match: match,
+        onShowDetails: () => MatchDetailsScreen.open(context, match),
+      ),
     );
   }
 
@@ -309,6 +391,11 @@ class _MatchContentState extends State<_MatchContent>
       _triggerLockFlicker();
       return;
     }
+    final ended = match.endedAt != null;
+    if (ended && player == null) {
+      _showEndedToast(context);
+      return;
+    }
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -318,14 +405,47 @@ class _MatchContentState extends State<_MatchContent>
         colorForIndex: _colorForIndex,
         onSave: (updated) => _update(context, updated),
         onRemove: player != null
-            ? (updated) => _update(context, updated)
+            ? (updated) => _removePlayer(context, player, updated)
+            : null,
+        onTogglePresence: player != null && !ended
+            ? (name) => _togglePresence(context, player.id, name)
+            : null,
+        checkOutBlockedReason: player != null && _isHoldingOpenRound(player.id)
+            ? 'Balance this round first'
             : null,
       ),
     );
   }
 
-  Future<void> _startNewRace(BuildContext context) async {
-    await context.read<MatchBoardCubit>().newRaceMatch();
+  void _removePlayer(BuildContext context, Player player, MatchModel updated) {
+    if (match.charges.any((c) => c.playerId == player.id)) {
+      // Removing them would silently drop money they still owe.
+      showToast(context, '${player.name} has charges. Check out instead.');
+      return;
+    }
+    _update(context, updated);
+  }
+
+  /// True when checking [playerId] out would freeze a score that the
+  /// unbalanced round may still need to correct.
+  bool _isHoldingOpenRound(String playerId) =>
+      _isRoundInvalid && match.rounds.last.totalForPlayer(playerId) != 0;
+
+  void _togglePresence(BuildContext context, String playerId, String name) {
+    // The round may have advanced while the sheet was open, so start from the
+    // latest match instead of the one the sheet was built with.
+    final current = context.read<MatchBoardCubit>().state.currentMatch;
+    if (current == null) return;
+    final toggled = current.togglePresence(playerId, DateTime.now());
+    _update(
+      context,
+      toggled.copyWith(
+        players: [
+          for (final p in toggled.players)
+            p.id == playerId ? p.copyWith(name: name) : p,
+        ],
+      ),
+    );
   }
 
   void _showOptionsSheet(BuildContext context) {
@@ -336,9 +456,9 @@ class _MatchContentState extends State<_MatchContent>
         isRaceMode: false,
         onAddPlayer: () => _openPlayerSheet(context),
         onResetMatch: () => _resetMatch(context),
-        onNewMatch: () => _startNewMatch(context),
-        onNewRace: () => _startNewRace(context),
+        onNewGame: () => _startNewGame(context),
         onShowHistory: widget.onOpenHistory,
+        onShowDetails: () => MatchDetailsScreen.open(context, match),
       ),
     );
   }
@@ -346,6 +466,7 @@ class _MatchContentState extends State<_MatchContent>
   Widget _buildPlayerColumn(
     BuildContext context,
     Player player,
+    EdgeInsets safeInsets,
   ) {
     return PlayerColumn(
       player: player,
@@ -354,6 +475,8 @@ class _MatchContentState extends State<_MatchContent>
       scoreGroup: _scoreGroup,
       isRoundInvalid: _isRoundInvalid,
       locked: _isLocked,
+      cheering: _cheeringIds.contains(player.id),
+      safeInsets: safeInsets,
       onTapPlus: () => _changeScore(context, player, 1),
       onTapMinus: () => _changeScore(context, player, -1),
       onSwipeDelta: (delta) => _changeScore(context, player, delta),
@@ -361,49 +484,59 @@ class _MatchContentState extends State<_MatchContent>
     );
   }
 
+  /// A row of player tiles. Only tiles touching a screen edge are inset by the
+  /// safe area on that edge.
+  Widget _buildPlayerRow(
+    BuildContext context,
+    List<Player> players, {
+    bool isTop = true,
+    bool isBottom = true,
+  }) {
+    final safe = MediaQuery.paddingOf(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, player) in players.indexed)
+          Expanded(
+            child: _buildPlayerColumn(
+              context,
+              player,
+              EdgeInsets.only(
+                left: i == 0 ? safe.left : 0,
+                right: i == players.length - 1 ? safe.right : 0,
+                top: isTop ? safe.top : 0,
+                bottom: isBottom ? safe.bottom : 0,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final players = match.players;
+    final isNarrow = MediaQuery.sizeOf(context).width < 520;
     return Scaffold(
       body: Stack(
         children: [
           Positioned.fill(
             child: players.length < 4
-                ? Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final player in players)
-                        Expanded(
-                          child: _buildPlayerColumn(context, player),
-                        ),
-                    ],
-                  )
+                ? _buildPlayerRow(context, players)
                 : Column(
                     children: [
                       Expanded(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (final player in players.take(
-                              (players.length) ~/ 2,
-                            ))
-                              Expanded(
-                                child: _buildPlayerColumn(context, player),
-                              ),
-                          ],
+                        child: _buildPlayerRow(
+                          context,
+                          players.sublist(0, players.length ~/ 2),
+                          isBottom: false,
                         ),
                       ),
                       Expanded(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (final player in players.skip(
-                              (players.length) ~/ 2,
-                            ))
-                              Expanded(
-                                child: _buildPlayerColumn(context, player),
-                              ),
-                          ],
+                        child: _buildPlayerRow(
+                          context,
+                          players.sublist(players.length ~/ 2),
+                          isTop: false,
                         ),
                       ),
                     ],
@@ -450,18 +583,24 @@ class _MatchContentState extends State<_MatchContent>
                         ),
                       ],
                     ),
-                    if(_currentRoundHasChanges)
-                    BalancePill(
-                      roundTotal: _currentRoundTotal,
-                      hasChanges: _currentRoundHasChanges,
-                      isCountingDown: _isCountingDown,
-                      onTap: _onBalancePillTap,
-                    ),
+                    if (_currentRoundHasChanges && !isNarrow)
+                      Padding(
+                        // Stay clear of the buttons on both sides.
+                        padding: const EdgeInsets.symmetric(horizontal: 170),
+                        child: _buildBalancePill(),
+                      ),
                   ],
                 ),
               ),
             ),
           ),
+          if (_currentRoundHasChanges && isNarrow)
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 66,
+              left: 8,
+              right: 8,
+              child: Center(child: _buildBalancePill()),
+            ),
           // Error flash overlay — red gradient that fades in/out across the
           // entire screen when the round is invalid. Must be on top so it's
           // visible above the opaque player columns.
@@ -489,6 +628,15 @@ class _MatchContentState extends State<_MatchContent>
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildBalancePill() {
+    return BalancePill(
+      roundTotal: _currentRoundTotal,
+      hasChanges: _currentRoundHasChanges,
+      isCountingDown: _isCountingDown,
+      onTap: _onBalancePillTap,
     );
   }
 

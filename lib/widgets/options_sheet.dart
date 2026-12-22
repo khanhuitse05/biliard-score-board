@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 class OptionsSheet extends StatelessWidget {
@@ -6,17 +6,17 @@ class OptionsSheet extends StatelessWidget {
     super.key,
     this.onAddPlayer,
     required this.onResetMatch,
-    required this.onNewMatch,
-    required this.onNewRace,
+    required this.onNewGame,
     required this.onShowHistory,
+    this.onShowDetails,
     this.isRaceMode = false,
   });
 
   final VoidCallback? onAddPlayer;
   final VoidCallback onResetMatch;
-  final VoidCallback onNewMatch;
-  final VoidCallback onNewRace;
+  final VoidCallback onNewGame;
   final VoidCallback onShowHistory;
+  final VoidCallback? onShowDetails;
   final bool isRaceMode;
 
   @override
@@ -48,22 +48,23 @@ class OptionsSheet extends StatelessWidget {
               ),
             ListTile(
               leading: const Icon(Icons.sports_esports_rounded),
-              title: const Text('New Race'),
+              title: const Text('New game'),
               onTap: () {
                 HapticFeedback.selectionClick();
                 Navigator.of(context).pop();
-                onNewRace();
+                onNewGame();
               },
             ),
-            ListTile(
-              leading: const Icon(Icons.add),
-              title: const Text('Đánh Đền'),
-              onTap: () {
-                HapticFeedback.selectionClick();
-                Navigator.of(context).pop();
-                onNewMatch();
-              },
-            ),
+            if (onShowDetails != null)
+              ListTile(
+                leading: const Icon(Icons.insights_rounded),
+                title: const Text('Game details'),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  Navigator.of(context).pop();
+                  onShowDetails!();
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.restart_alt),
               title: const Text('Reset match'),

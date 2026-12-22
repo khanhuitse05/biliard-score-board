@@ -59,35 +59,59 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
     } else {
       list.add(updated);
     }
-    await _save(list);
+    // Emit before saving, so a tap that lands while saving builds on this
+    // update instead of overwriting it.
     emit(state.copyWith(matches: list, currentMatch: updated));
-  }
-
-  Future<void> newMatch() async {
-    final newMatch = MatchModel.createDefault();
-    final current = state.currentMatch;
-    var list = state.matches;
-    if (current != null && current.endedAt == null && current.rounds.isNotEmpty) {
-      final index = list.indexWhere((m) => m.id == current.id);
-      if (index >= 0) {
-        final sealed = current.copyWith(endedAt: current.effectiveEndTime ?? DateTime.now());
-        list = List<MatchModel>.from(list)..[index] = sealed;
-      }
-    }
-    list = [...list, newMatch];
     await _save(list);
-    emit(state.copyWith(matches: list, currentMatch: newMatch));
   }
 
-  Future<void> newRaceMatch({int raceTarget = 7}) async {
-    final newMatch = MatchModel.createRaceDefault(raceTarget: raceTarget);
+  /// Applies [edit] to the latest version of the match with [id], without
+  /// changing which match is on the board.
+  Future<void> editMatch(
+    String id,
+    MatchModel Function(MatchModel match) edit,
+  ) async {
+    final index = state.matches.indexWhere((m) => m.id == id);
+    if (index < 0) return;
+    final edited = edit(state.matches[index]);
+    final list = List<MatchModel>.from(state.matches)..[index] = edited;
+    emit(
+      state.copyWith(
+        matches: list,
+        currentMatch: state.currentMatch?.id == id ? edited : null,
+      ),
+    );
+    await _save(list);
+  }
+
+  Future<void> newMatch() {
+    // Prices rarely change between games, so carry them over.
+    final previous = state.matches.where((m) => !m.isRaceMode);
+    return _startMatch(
+      previous.isEmpty
+          ? MatchModel.createDefault()
+          : MatchModel.createDefault(
+              tableRate: previous.last.tableRate,
+              pointValue: previous.last.pointValue,
+            ),
+    );
+  }
+
+  Future<void> newRaceMatch({int raceTarget = 7}) =>
+      _startMatch(MatchModel.createRaceDefault(raceTarget: raceTarget));
+
+  Future<void> _startMatch(MatchModel newMatch) async {
     final current = state.currentMatch;
     var list = state.matches;
-    if (current != null && current.endedAt == null && current.rounds.isNotEmpty) {
+    // A race that never started has no result to seal. Đánh Đền always gets
+    // sealed, or its table fee would keep growing.
+    if (current != null &&
+        current.endedAt == null &&
+        (current.rounds.isNotEmpty || !current.isRaceMode)) {
       final index = list.indexWhere((m) => m.id == current.id);
       if (index >= 0) {
-        final sealed = current.copyWith(endedAt: current.effectiveEndTime ?? DateTime.now());
-        list = List<MatchModel>.from(list)..[index] = sealed;
+        list = List<MatchModel>.from(list)
+          ..[index] = current.ended(DateTime.now());
       }
     }
     list = [...list, newMatch];
@@ -96,6 +120,11 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
   }
 
   void selectMatch(MatchModel match) {
-    emit(state.copyWith(currentMatch: match));
+    // The history list may hold a version from before the latest edits.
+    final latest = state.matches.firstWhere(
+      (m) => m.id == match.id,
+      orElse: () => match,
+    );
+    emit(state.copyWith(currentMatch: latest));
   }
 }

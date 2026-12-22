@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
@@ -6,9 +6,14 @@ import '../models/match.dart';
 import '../models/player.dart';
 
 class RoundHistorySheet extends StatelessWidget {
-  const RoundHistorySheet({super.key, required this.match});
+  const RoundHistorySheet({
+    super.key,
+    required this.match,
+    required this.onShowDetails,
+  });
 
   final MatchModel match;
+  final VoidCallback onShowDetails;
 
   @override
   Widget build(BuildContext context) {
@@ -26,15 +31,27 @@ class RoundHistorySheet extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(0, 16, 0, 8),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Round history',
-                    style: Theme.of(
-                      context,
-                    ).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.bold,
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Round history',
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      Navigator.of(context).pop();
+                      onShowDetails();
+                    },
+                    icon: const Icon(Icons.insights_rounded, size: 20),
+                    label: const Text('Details'),
                   ),
                   TextButton(
                     onPressed: () {

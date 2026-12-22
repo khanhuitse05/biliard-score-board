@@ -1,8 +1,10 @@
 import 'package:auto_size_text/auto_size_text.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../models/color.dart';
 import '../models/player.dart';
+import 'cheer_overlay.dart';
 
 class PlayerColumn extends StatefulWidget {
   const PlayerColumn({
@@ -17,6 +19,8 @@ class PlayerColumn extends StatefulWidget {
     this.onLongPress,
     this.isRoundInvalid = false,
     this.locked = false,
+    this.cheering = false,
+    this.safeInsets = EdgeInsets.zero,
   });
 
   final Player player;
@@ -29,6 +33,13 @@ class PlayerColumn extends StatefulWidget {
   final VoidCallback? onLongPress;
   final bool isRoundInvalid;
   final bool locked;
+
+  /// Celebrates this player as the top scorer of the round.
+  final bool cheering;
+
+  /// Space the text keeps clear of notches and the home indicator. The
+  /// background still fills the whole tile.
+  final EdgeInsets safeInsets;
 
   @override
   State<PlayerColumn> createState() => _PlayerColumnState();
@@ -73,26 +84,6 @@ class _PlayerColumnState extends State<PlayerColumn>
     super.dispose();
   }
 
-  Color _lighten(Color color, double amount) {
-    final hsl = HSLColor.fromColor(color);
-    return hsl
-        .withLightness((hsl.lightness + amount).clamp(0.0, 1.0))
-        .toColor();
-  }
-
-  Color _darken(Color color, double amount) {
-    final hsl = HSLColor.fromColor(color);
-    return hsl
-        .withLightness((hsl.lightness - amount).clamp(0.0, 1.0))
-        .toColor();
-  }
-
-  Color _shiftHue(Color color, double degrees) {
-    final hsl = HSLColor.fromColor(color);
-    final newHue = (hsl.hue + degrees) % 360;
-    return hsl.withHue(newHue).toColor();
-  }
-
   void _handleTap() {
     final cb = widget.onTapPlus;
     if (cb == null) return;
@@ -109,17 +100,8 @@ class _PlayerColumnState extends State<PlayerColumn>
 
   @override
   Widget build(BuildContext context) {
-    final baseColor = widget.player.color;
-    final fromColor = _lighten(baseColor, 0.15);
-    final viaColor = _darken(baseColor, 0.1);
-    final toColor = _shiftHue(baseColor, 30);
-
-    final gradient = LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [fromColor, viaColor, toColor],
-      stops: const [0.0, 0.5, 1.0],
-    );
+    final insets = widget.safeInsets;
+    final checkedOut = widget.player.isCheckedOut;
 
     final lastDeltaText = widget.lastDelta == 0
         ? null
@@ -151,16 +133,23 @@ class _PlayerColumnState extends State<PlayerColumn>
                 widget.onSwipeDelta!(-1);
               }
             },
-      child: Container(
-        decoration: BoxDecoration(gradient: gradient),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 350),
+        decoration: BoxDecoration(
+          gradient: playerGradient(
+            checkedOut
+                ? _checkedOutColor(widget.player.color)
+                : widget.player.color,
+          ),
+        ),
         child: Stack(
           children: [
             // Score: center top portion, bounded so it never clips or overlaps bottom row
             Positioned(
-              left: 12,
-              right: 12,
-              top: 10,
-              bottom: 48,
+              left: 12 + insets.left,
+              right: 12 + insets.right,
+              top: 10 + insets.top,
+              bottom: 48 + insets.bottom,
               child: ClipRect(
                 child: Center(
                   child: AnimatedSwitcher(
@@ -210,11 +199,13 @@ class _PlayerColumnState extends State<PlayerColumn>
                       '${widget.score}',
                       key: ValueKey<int>(widget.score),
                       group: widget.scoreGroup,
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: Colors.white.withValues(
+                          alpha: checkedOut ? 0.4 : 1,
+                        ),
                         fontSize: 140,
                         fontWeight: FontWeight.bold,
-                        fontFeatures: [FontFeature.tabularFigures()],
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                       maxLines: 1,
                       minFontSize: 24,
@@ -227,9 +218,9 @@ class _PlayerColumnState extends State<PlayerColumn>
             ),
             // Bottom row: Name on bottom-left, Score changes on bottom-right
             Positioned(
-              left: 12,
-              right: 12,
-              bottom: 8,
+              left: 12 + insets.left,
+              right: 12 + insets.right,
+              bottom: 8 + insets.bottom,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -241,7 +232,9 @@ class _PlayerColumnState extends State<PlayerColumn>
                       maxFontSize: 28,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.95),
+                        color: Colors.white.withValues(
+                          alpha: checkedOut ? 0.6 : 0.95,
+                        ),
                         fontSize: 28,
                         fontWeight: FontWeight.bold,
                       ),
@@ -258,7 +251,13 @@ class _PlayerColumnState extends State<PlayerColumn>
                         child: FadeTransition(opacity: animation, child: child),
                       );
                     },
-                    child: lastDeltaText == null
+                    child: checkedOut
+                        ? const Padding(
+                            key: ValueKey('checked_out'),
+                            padding: EdgeInsets.only(left: 8),
+                            child: _OutBadge(),
+                          )
+                        : lastDeltaText == null
                         ? const SizedBox.shrink(key: ValueKey('empty_delta'))
                         : Padding(
                             key: ValueKey<String>(lastDeltaText),
@@ -287,16 +286,28 @@ class _PlayerColumnState extends State<PlayerColumn>
                                   ),
                                 ),
                                 alignment: Alignment.center,
-                                child: Text(
-                                  lastDeltaText,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                    fontFeatures: [
-                                      FontFeature.tabularFigures()
-                                    ],
-                                  ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: 4,
+                                  children: [
+                                    if (widget.cheering)
+                                      const Icon(
+                                        Icons.emoji_events_rounded,
+                                        color: kCheerGold,
+                                        size: 20,
+                                      ),
+                                    Text(
+                                      lastDeltaText,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.bold,
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures()
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
@@ -305,8 +316,38 @@ class _PlayerColumnState extends State<PlayerColumn>
                 ],
               ),
             ),
+            Positioned.fill(child: CheerOverlay(active: widget.cheering)),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Dark and nearly gray, with a hint of the player's own color.
+  Color _checkedOutColor(Color color) =>
+      HSLColor.fromColor(color).withSaturation(0.08).withLightness(0.2).toColor();
+}
+
+class _OutBadge extends StatelessWidget {
+  const _OutBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white38, width: 1.5),
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 6,
+        children: [
+          Icon(Icons.logout_rounded, color: Colors.white70, size: 16),
+          Text('OUT', style: TextStyle(color: Colors.white70, fontSize: 16)),
+        ],
       ),
     );
   }

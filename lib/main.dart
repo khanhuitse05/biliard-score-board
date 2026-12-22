@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -87,9 +87,12 @@ class _RootView extends StatelessWidget {
     final state = cubit.state;
     final selected = await Navigator.of(context).push<MatchModel>(
       MaterialPageRoute(
-        builder: (_) => HistoryScreen(
-          matches: state.matches,
-          currentMatchId: state.currentMatch?.id,
+        builder: (_) => BlocProvider.value(
+          value: cubit,
+          child: HistoryScreen(
+            matches: state.matches,
+            currentMatchId: state.currentMatch?.id,
+          ),
         ),
       ),
     );
