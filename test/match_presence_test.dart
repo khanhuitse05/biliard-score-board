@@ -35,6 +35,10 @@ RoundModel _round(
       ],
     );
 
+/// A round with its first score at [from] and its last at [to].
+RoundModel _scored(int from, int to) =>
+    _round(1, from, {'a': 1, 'b': -1}, changedAt: to);
+
 MatchModel _match(
   List<Player> players, {
   List<RoundModel> rounds = const [],
@@ -52,9 +56,9 @@ void main() {
     test('play time excludes breaks', () {
       final match = _match([
         _player('a', [(0, 30), (45, null)]),
-      ]);
+      ], rounds: [_scored(0, 60)]);
       expect(
-        match.playTimeFor(match.players.first, now: _at(60)),
+        match.playTimeFor(match.players.first),
         const Duration(minutes: 45),
       );
     });
@@ -73,46 +77,88 @@ void main() {
       expect(match.players[0].sessions, hasLength(2));
     });
 
-    test('match time stops when everyone is out', () {
+    test('a match is over when everyone is out', () {
       final match = _match([
         _player('a', [(0, 30)]),
         _player('b', [(10, 50)]),
-      ]);
-      expect(match.effectiveEndTime, _at(50));
-      expect(match.duration, const Duration(minutes: 50));
+      ], rounds: [_scored(0, 45)]);
+      expect(match.effectiveEndTime, _at(45));
+      expect(match.duration, const Duration(minutes: 45));
     });
 
     test('reopening an ended match counts the gap as a break', () {
       final match = _match([
         _player('a', [(0, null)]),
         _player('b', [(0, 20)]),
-      ], endedAt: _at(60)).resumed(_at(600));
+      ], rounds: [_scored(0, 60)]).ended(_at(90)).resumed(_at(600)).copyWith(
+        rounds: [_scored(0, 60), _scored(600, 610)],
+      );
 
       expect(match.endedAt, isNull);
       expect(
-        match.playTimeFor(match.players[0], now: _at(610)),
+        match.playTimeFor(match.players[0]),
         const Duration(minutes: 70),
       );
       expect(match.players[1].isCheckedOut, isTrue);
+    });
+
+    test('a break is not play time for those who left during it', () {
+      final match = _match([
+        _player('a', [(0, null)]),
+        _player('b', [(0, 110)]),
+        _player('c', [(70, 110)]),
+      ], rounds: [_scored(0, 60)]).ended(_at(110)).resumed(_at(150)).copyWith(
+        rounds: [_scored(0, 60), _scored(160, 160)],
+      );
+      expect(match.duration, const Duration(minutes: 70));
+      expect(
+        match.players.map((p) => match.playTimeFor(p).inMinutes),
+        [70, 60, 0],
+      );
+      expect(match.players.map((p) => p.isCheckedOut), [false, true, true]);
+    });
+
+    test('rounds saved without a time are played during their match', () {
+      final json = _match(
+        [
+          _player('a', [(0, null)]),
+        ],
+        rounds: [
+          _round(1, 5, {'a': 1}),
+          _round(2, 10, {'a': 1}),
+          _round(3, 15, {}),
+        ],
+        endedAt: _at(60),
+      ).toJson();
+      for (final round in json['rounds'] as List<dynamic>) {
+        (round as Map<String, dynamic>).remove('createdAt');
+      }
+      final loaded = MatchModel.fromJson(json);
+      expect(loaded.startedAt, _start);
+      expect(loaded.duration, const Duration(minutes: 60));
+      expect(MatchModel.fromJson(json..remove('endedAt')).startedAt, _start);
     });
 
     test('undoing an accidental end counts the time in between', () {
       final playing = _match([
         _player('a', [(0, null)]),
         _player('b', [(0, 20)]),
-      ]);
+      ], rounds: [_scored(0, 60)]);
       final ended = playing.ended(_at(60));
-      expect(ended.durationAt(_at(90)), const Duration(minutes: 60));
+      expect(ended.duration, const Duration(minutes: 60));
 
       final undone = ended.resumed(_at(90), countGap: true);
       expect(undone.endedAt, isNull);
-      expect(undone.durationAt(_at(100)), const Duration(minutes: 100));
+      final played = undone.copyWith(
+        rounds: [...undone.rounds, _scored(90, 100)],
+      );
+      expect(played.duration, const Duration(minutes: 100));
     });
 
     test('ending an empty table uses the time the last player left', () {
       final match = _match([
         _player('a', [(0, 30)]),
-      ]).ended(_at(60));
+      ]).autoEnded(_at(60));
       expect(match.endedAt, _at(30));
     });
 
@@ -135,11 +181,56 @@ void main() {
         const Duration(minutes: 40),
       );
       expect(match.autoEnded(_at(600)).endedAt, _at(40));
-      // Ending it by hand means it was played until then.
-      expect(match.ended(_at(50)).endedAt, _at(50));
     });
 
-    test('checking in or out later moves the clock on', () {
+    test('the clock starts at the first score', () {
+      final match = _match([
+        _player('a', [(0, null)]),
+        _player('b', [(0, 15)]),
+        _player('c', [(30, null)]),
+      ], rounds: [_scored(20, 25), _scored(26, 50)]);
+      expect(match.startedAt, _at(20));
+      expect(match.duration, const Duration(minutes: 30));
+      expect(
+        match.players.map((p) => match.playTimeFor(p).inMinutes),
+        [30, 0, 20],
+      );
+      expect(MatchAnalytics.of(match).start, _at(20));
+    });
+
+    test('ending late does not add to a match', () {
+      // Matches used to end at the time that was tapped.
+      final match = _match(
+        [
+          _player('a', [(0, null)]),
+        ],
+        rounds: [_scored(10, 40)],
+        endedAt: _at(90),
+      );
+      expect(match.effectiveEndTime, _at(40));
+      expect(match.duration, const Duration(minutes: 30));
+    });
+
+    test('a match is idle an hour after its last score', () {
+      final match = _match([
+        _player('a', [(0, null)]),
+      ], rounds: [_scored(0, 40)]);
+      expect(match.isIdleAt(_at(100)), isFalse);
+      expect(match.isIdleAt(_at(101)), isTrue);
+
+      final ended = match.ended(_at(101));
+      expect(ended.isIdleAt(_at(600)), isFalse);
+      // Resuming counts too, or it would end again right away.
+      for (final countGap in [true, false]) {
+        final resumed = MatchModel.fromJson(
+          ended.resumed(_at(200), countGap: countGap).toJson(),
+        );
+        expect(resumed.isIdleAt(_at(260)), isFalse);
+        expect(resumed.isIdleAt(_at(261)), isTrue);
+      }
+    });
+
+    test('checking in or out later does not move the clock on', () {
       final match = _match(
         [
           _player('a', [(0, null)]),
@@ -149,7 +240,7 @@ void main() {
           _round(1, 0, {'a': 1, 'b': -1}, changedAt: 20),
         ],
       );
-      expect(match.durationAt(_at(600)), const Duration(minutes: 30));
+      expect(match.durationAt(_at(600)), const Duration(minutes: 20));
     });
 
     test('rounds saved without a change time end when the next one opens', () {
@@ -162,15 +253,17 @@ void main() {
           _round(2, 25, {}),
         ],
       );
-      expect(match.lastPlayedAt, _at(25));
+      expect(match.lastScoredAt, _at(25));
     });
 
-    test('the clock runs until the first score', () {
+    test('the clock stands still until the first score', () {
       final match = _match([
         _player('a', [(0, null)]),
       ]);
-      expect(match.durationAt(_at(12)), const Duration(minutes: 12));
-      expect(match.autoEnded(_at(12)).endedAt, _at(12));
+      expect(match.startedAt, isNull);
+      expect(match.durationAt(_at(600)), Duration.zero);
+      expect(match.isIdleAt(_at(600)), isFalse);
+      expect(match.ended(_at(12)).endedAt, _at(12));
     });
 
     test('the time of a score change survives saving and loading', () {
@@ -184,7 +277,7 @@ void main() {
           ],
         ).toJson(),
       );
-      expect(loaded.lastPlayedAt, _at(8));
+      expect(loaded.lastScoredAt, _at(8));
     });
 
     test('sessions survive saving and loading', () {

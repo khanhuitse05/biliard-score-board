@@ -47,7 +47,11 @@ class RoundModel {
     };
   }
 
-  static RoundModel fromJson(Map<String, dynamic> json) {
+  /// [unknownTime] is for rounds saved before their time was kept.
+  static RoundModel fromJson(
+    Map<String, dynamic> json, {
+    required DateTime unknownTime,
+  }) {
     return RoundModel(
       index: json['index'] as int,
       entries: (json['entries'] as List<dynamic>)
@@ -55,7 +59,7 @@ class RoundModel {
           .toList(),
       createdAt: json['createdAt'] != null
           ? DateTime.parse(json['createdAt'] as String)
-          : DateTime.now(),
+          : unknownTime,
       changedAt: json['changedAt'] != null
           ? DateTime.parse(json['changedAt'] as String)
           : null,

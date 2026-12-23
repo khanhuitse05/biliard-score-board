@@ -81,6 +81,8 @@ bool _isPlaceholder(String name) =>
 bool _hasResult(MatchModel match) => match.isRaceMode
     ? match.raceWinner != null
     : match.effectiveEndTime != null &&
+          // Left half way through a round, so points are missing.
+          !match.isRoundUnbalanced &&
           match.players.any((p) => _tookPart(match, p));
 
 /// Everyone ticked in the default names joins a new game, including those who

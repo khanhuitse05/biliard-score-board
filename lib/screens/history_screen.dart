@@ -75,7 +75,9 @@ class HistoryScreen extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    DateFormat('y d MMM - HH:mm').format(match.createdAt.toLocal()),
+                    DateFormat('y d MMM - HH:mm').format(
+                      (match.startedAt ?? match.createdAt).toLocal(),
+                    ),
                     style: TextStyle(
                       fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500,
                     ),

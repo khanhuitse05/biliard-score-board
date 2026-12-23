@@ -28,15 +28,19 @@ class ScoreBoardApp extends StatefulWidget {
 
 class _ScoreBoardAppState extends State<ScoreBoardApp>
     with WidgetsBindingObserver {
+  final _board = MatchBoardCubit();
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _board.load();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _board.close();
     super.dispose();
   }
 
@@ -44,6 +48,7 @@ class _ScoreBoardAppState extends State<ScoreBoardApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       WakelockService.enable();
+      _board.endIdleGame();
     }
   }
 
@@ -57,8 +62,8 @@ class _ScoreBoardAppState extends State<ScoreBoardApp>
         useMaterial3: true,
         fontFamily: 'Audiowide',
       ),
-      home: BlocProvider(
-        create: (context) => MatchBoardCubit()..load(),
+      home: BlocProvider.value(
+        value: _board,
         child: const _RootView(),
       ),
     );

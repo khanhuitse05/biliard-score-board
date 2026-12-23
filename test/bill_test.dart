@@ -24,10 +24,11 @@ Player _player(String id, int from, int? to) => Player(
 
 MatchModel _match(
   List<Player> players, {
-  int rate = 6000,
+  int fee = 6000,
   List<Charge> charges = const [],
   Map<String, int> scores = const {},
   int? pointValue,
+  int lastScore = 60,
 }) => MatchModel(
   id: 'm',
   createdAt: _start,
@@ -37,14 +38,14 @@ MatchModel _match(
       index: 1,
       createdAt: _start,
       // The clock stops at the last score.
-      changedAt: scores.isEmpty ? null : _at(60),
+      changedAt: _at(lastScore),
       entries: [
         for (final e in scores.entries)
           RoundEntry(playerId: e.key, delta: e.value),
       ],
     ),
   ],
-  tableRate: rate,
+  tableFee: fee,
   pointValue: pointValue ?? kDefaultPointValue,
   charges: charges,
 );
@@ -56,11 +57,27 @@ void main() {
   group('bill', () {
     test('table fee is split by time played', () {
       final bill = Bill.of(
-        _match([_player('a', 0, null), _player('b', 0, 60)]),
-        now: _at(120),
+        _match(
+          [_player('a', 0, null), _player('b', 0, 60)],
+          fee: 12000,
+          lastScore: 120,
+        ),
       );
       expect(bill.tableFee, 12000);
       expect(bill.players.map((p) => p.tableShare), [8000, 4000]);
+    });
+
+    test('table fee is the same however long the game takes', () {
+      for (final minutes in [0, 1, 60, 150]) {
+        final bill = Bill.of(
+          _match([
+            _player('a', 0, null),
+            _player('b', 0, null),
+          ], lastScore: minutes),
+        );
+        expect(bill.tableFee, 6000, reason: '$minutes minutes');
+        expect(bill.players.map((p) => p.tableShare), [3000, 3000]);
+      }
     });
 
     test('shares always add up to the fee', () {
@@ -70,8 +87,7 @@ void main() {
             _player('a', 0, null),
             _player('b', 0, null),
             _player('c', minutes ~/ 2, null),
-          ], rate: 1000),
-          now: _at(minutes),
+          ], fee: 1000, lastScore: minutes),
         );
         final shares = bill.players.fold(0, (sum, p) => sum + p.tableShare);
         expect(shares, bill.tableFee, reason: '$minutes minutes');
@@ -110,7 +126,7 @@ void main() {
       Bill billAt(int value) => Bill.of(
         _match(
           [_player('a', 0, null), _player('b', 0, null)],
-          rate: 0,
+          fee: 0,
           scores: {'a': 3, 'b': -2},
           pointValue: value,
         ),
@@ -121,9 +137,9 @@ void main() {
       expect(billAt(0).players.map((p) => p.total), [0, 0]);
     });
 
-    test('no price means no table fee', () {
+    test('the table can be free', () {
       final bill = Bill.of(
-        _match([_player('a', 0, null)], rate: 0, charges: [_beer]),
+        _match([_player('a', 0, null)], fee: 0, charges: [_beer]),
         now: _at(60),
       );
       expect(bill.tableFee, 0);
@@ -140,9 +156,31 @@ void main() {
         )
         .withoutCharge('2');
     final loaded = MatchModel.fromJson(match.toJson());
-    expect(loaded.tableRate, 6000);
+    expect(loaded.tableFee, 6000);
     expect(loaded.charges.single.label, 'Tea');
     expect(loaded.charges.single.amount, 1000);
+  });
+
+  test('older matches priced per hour keep the fee that came to', () {
+    final json = _match(
+      [_player('a', 0, 90), _player('b', 0, 60)],
+      fee: 0,
+    ).toJson()..['tableRateCents'] = 6000;
+    final loaded = MatchModel.fromJson(json);
+    expect(loaded.tableFee, 9000);
+    expect(MatchModel.fromJson(loaded.toJson()).tableFee, 9000);
+  });
+
+  test('older matches priced per hour cost nothing until played', () {
+    final match = MatchModel.createDefault();
+    final json = match
+        .copyWith(
+          createdAt: _start,
+          players: [_player('a', 0, null), _player('b', 30, null)],
+        )
+        .toJson()
+      ..['tableRateCents'] = 6000;
+    expect(MatchModel.fromJson(json).tableFee, 0);
   });
 
   test('older matches use the default point value', () {
@@ -169,15 +207,19 @@ void main() {
     });
     tearDown(() => cubit.close());
 
-    test('a new game stops the old clock and keeps the prices', () async {
+    test('a new game stops the old clock and keeps the point value', () async {
       final oldId = cubit.state.currentMatch!.id;
-      await cubit.editMatch(oldId, (m) => m.copyWith(tableRate: 6000, pointValue: 500));
+      await cubit.editMatch(
+        oldId,
+        (m) => m.copyWith(tableFee: 6000, pointValue: 500),
+      );
       await cubit.newMatch();
 
       final old = cubit.state.matches.firstWhere((m) => m.id == oldId);
       expect(old.endedAt, isNotNull);
       expect(cubit.state.currentMatch!.id, isNot(oldId));
-      expect(cubit.state.currentMatch!.tableRate, 6000);
+      expect(old.tableFee, 6000);
+      expect(cubit.state.currentMatch!.tableFee, 0);
       expect(cubit.state.currentMatch!.pointValue, 500);
       expect(cubit.state.currentMatch!.charges, isEmpty);
     });

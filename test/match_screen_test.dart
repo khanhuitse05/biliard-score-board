@@ -307,7 +307,7 @@ void main() {
 
     // Changes to the same game leave the lock alone.
     final first = cubit.state.currentMatch!;
-    await cubit.editMatch(first.id, (m) => m.copyWith(tableRate: 100));
+    await cubit.editMatch(first.id, (m) => m.copyWith(tableFee: 100));
     await tester.pump();
     expect(isLocked(), isTrue);
 
@@ -567,8 +567,8 @@ void main() {
     await tester.pump();
     final after = DateTime.now();
     final played = cubit.state.currentMatch!;
-    expect(played.lastPlayedAt!.isBefore(before), isFalse);
-    expect(played.lastPlayedAt!.isAfter(after), isFalse);
+    expect(played.lastScoredAt!.isBefore(before), isFalse);
+    expect(played.lastScoredAt!.isAfter(after), isFalse);
 
     // As if that was two hours ago, and nobody ended the game.
     DateTime earlier(DateTime time) => time.subtract(const Duration(hours: 2));
@@ -586,14 +586,14 @@ void main() {
             index: 1,
             entries: played.rounds.single.entries,
             createdAt: earlier(played.createdAt),
-            changedAt: earlier(played.lastPlayedAt!),
+            changedAt: earlier(played.lastScoredAt!),
           ),
         ],
       ),
     );
     await cubit.newMatch();
     final old = cubit.state.matches.firstWhere((m) => m.id == played.id);
-    expect(old.endedAt, earlier(played.lastPlayedAt!));
+    expect(old.endedAt, earlier(played.lastScoredAt!));
     await _finishTimers(tester);
   });
 
@@ -614,21 +614,142 @@ void main() {
             for (final p in match.players)
               p.copyWith(sessions: [PlaySession(checkIn: started)]),
           ],
+          rounds: [
+            RoundModel(
+              index: 1,
+              entries: [],
+              createdAt: started,
+              changedAt: now.subtract(const Duration(minutes: 30)),
+            ),
+          ],
         ),
       );
       await tester.pump();
       await openDetails(tester);
       await tester.tap(find.text('Resume game'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('ended 30m ago'), findsOneWidget);
+      expect(find.textContaining('last score was 30m ago'), findsOneWidget);
       await tester.tap(find.text(answer));
       await tester.pumpAndSettle();
       final resumed = cubit.state.currentMatch!;
       expect(resumed.endedAt, isNull);
-      expect(resumed.durationAt(DateTime.now()).inMinutes, minutes);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(_tile(0));
+      await tester.pump();
+      expect(cubit.state.currentMatch!.duration.inMinutes, minutes);
       await _finishTimers(tester);
     });
   }
+
+  /// Moves every time in the game on the board back by [ago], and reopens the
+  /// app.
+  Future<void> returnAfter(MatchBoardCubit cubit, Duration ago) async {
+    final match = cubit.state.currentMatch!;
+    await cubit.updateMatch(
+      match.copyWith(
+        createdAt: match.createdAt.subtract(ago),
+        players: [
+          for (final p in match.players)
+            p.copyWith(
+              sessions: [
+                PlaySession(checkIn: match.createdAt.subtract(ago)),
+              ],
+            ),
+        ],
+        rounds: [
+          for (final r in match.rounds)
+            RoundModel(
+              index: r.index,
+              entries: r.entries,
+              createdAt: r.createdAt.subtract(ago),
+              changedAt: r.changedAt?.subtract(ago),
+            ),
+        ],
+      ),
+    );
+    await cubit.endIdleGame();
+  }
+
+  testWidgets('undoing an end asks nothing, however old the last score is', (
+    tester,
+  ) async {
+    final cubit = await _pumpBoard(tester);
+    await tester.tap(_tile(0));
+    await tester.tap(_tile(1), buttons: 2);
+    // Long enough for the round to be confirmed.
+    await tester.pump();
+    await tester.pumpAndSettle(const Duration(seconds: 1));
+    await returnAfter(cubit, const Duration(minutes: 8));
+    await tester.pump();
+    await openDetails(tester);
+    await tester.tap(find.text('End game'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'End game'));
+    await tester.pumpAndSettle();
+    final ended = cubit.state.currentMatch!;
+    expect(ended.endedAt, isNotNull);
+    expect(ended.effectiveEndTime, ended.lastScoredAt);
+
+    await tester.tap(find.text('Resume game'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(cubit.state.currentMatch!.endedAt, isNull);
+    // Nobody was sent on a break.
+    expect(cubit.state.currentMatch!.players.first.sessions, hasLength(1));
+
+    // Left for long, it does ask.
+    await returnAfter(cubit, const Duration(hours: 3));
+    final match = cubit.state.currentMatch!;
+    await cubit.updateMatch(
+      match.copyWith(endedAt: match.lastScoredAt),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Resume game'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('ending a game left unbalanced stops the red flash', (
+    tester,
+  ) async {
+    final cubit = await _pumpBoard(tester);
+    await tester.tap(_tile(0));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_tileWidget(tester, 0).isRoundInvalid, isTrue);
+    expect(tester.binding.hasScheduledFrame, isTrue);
+
+    await returnAfter(cubit, const Duration(hours: 2));
+    expect(cubit.state.currentMatch!.endedAt, isNotNull);
+    // Only settles when nothing flashes any more.
+    await tester.pumpAndSettle();
+    expect(_tileWidget(tester, 0).isRoundInvalid, isFalse);
+    expect(find.byType(BalancePill), findsNothing);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('a game that ended behind the reset dialog keeps its scores', (
+    tester,
+  ) async {
+    final cubit = await _pumpBoard(tester);
+    await tester.tap(_tile(0));
+    await _pumpSheet(tester);
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await _pumpSheet(tester);
+    await tester.tap(find.text('Reset match'));
+    await _pumpSheet(tester);
+
+    await returnAfter(cubit, const Duration(hours: 2));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset'));
+    await _pumpSheet(tester);
+    expect(cubit.state.currentMatch!.scoreFor('p1'), 1);
+    expect(find.textContaining('Game ended.'), findsOneWidget);
+    await _finishTimers(tester);
+  });
 
   testWidgets('the whole details page is saved as an image', (tester) async {
     await _pumpBoard(tester);
@@ -667,9 +788,9 @@ void main() {
     await _finishTimers(tester);
   });
 
-  testWidgets('table price and items add up in game details', (tester) async {
+  testWidgets('table fee and items add up in game details', (tester) async {
     final cubit = await _pumpBoard(tester);
-    // Two hours in, so the table fee is known.
+    // Two hours in, which must not change the fee that is entered.
     final started = DateTime.now().subtract(const Duration(hours: 2));
     final match = cubit.state.currentMatch!;
     await cubit.updateMatch(
@@ -678,6 +799,14 @@ void main() {
         players: [
           for (final p in match.players)
             p.copyWith(sessions: [PlaySession(checkIn: started)]),
+        ],
+        rounds: [
+          RoundModel(
+            index: 1,
+            entries: [],
+            createdAt: started,
+            changedAt: started.add(const Duration(hours: 2)),
+          ),
         ],
       ),
     );
@@ -690,13 +819,13 @@ void main() {
 
     await tester.tap(find.text('Set price'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(r'$60'));
+    expect(find.text('Total table fee'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '120');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(cubit.state.currentMatch!.tableRate, 6000);
-    // The header and the total row show the whole fee, not the hourly price.
+    expect(cubit.state.currentMatch!.tableFee, 12000);
+    // The header, and the total row twice.
     expect(find.text(r'$120'), findsNWidgets(3));
-    expect(find.text(r'$60/h'), findsNothing);
     // Both shares of the table, and both results.
     expect(find.text(r'-$60'), findsNWidgets(4));
 

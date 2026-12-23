@@ -96,6 +96,10 @@ class _MatchContentState extends State<_MatchContent>
   @override
   void didUpdateWidget(covariant _MatchContent oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // No score change will come to stop the flash in these cases.
+    if (widget.match.id != oldWidget.match.id || widget.match.endedAt != null) {
+      _stopErrorFlash();
+    }
     if (widget.match.id != oldWidget.match.id) {
       _stopCheering();
       _isLocked = false;
@@ -139,6 +143,12 @@ class _MatchContentState extends State<_MatchContent>
     context.read<MatchBoardCubit>().editMatch(match.id, edit);
   }
 
+  void _stopErrorFlash() {
+    _errorFlashTimer?.cancel();
+    _errorFlashController.stop();
+    _errorFlashController.reset();
+  }
+
   void _stopCheering() {
     _cheerTimer?.cancel();
     _cheeringIds = const {};
@@ -172,9 +182,7 @@ class _MatchContentState extends State<_MatchContent>
 
   void _changeScore(BuildContext context, Player player, int delta) {
     // Stop any ongoing error flash immediately when user edits the score
-    _errorFlashTimer?.cancel();
-    _errorFlashController.stop();
-    _errorFlashController.reset();
+    _stopErrorFlash();
 
     if (_isLocked) {
       showToast(context, 'Screen locked');
@@ -314,7 +322,8 @@ class _MatchContentState extends State<_MatchContent>
 
   /// Returns true when the current round's total is non-zero, meaning the
   /// scores are invalid and the lastDelta badge should turn red and flicker.
-  bool get _isRoundInvalid => match.isRoundUnbalanced;
+  /// An ended game has to be resumed before they can be corrected.
+  bool get _isRoundInvalid => match.endedAt == null && match.isRoundUnbalanced;
 
   /// Returns true when scores are valid (sum == 0), at least one player scored,
   /// and the screen is unlocked, meaning the auto-advance countdown is running.
@@ -332,6 +341,7 @@ class _MatchContentState extends State<_MatchContent>
       match.rounds.isEmpty ? 0 : match.rounds.last.roundTotal;
 
   bool get _currentRoundHasChanges =>
+      match.endedAt == null &&
       match.rounds.isNotEmpty &&
       match.rounds.last.entries.any((e) => e.delta != 0);
 
@@ -355,11 +365,15 @@ class _MatchContentState extends State<_MatchContent>
   Future<void> _resetMatch(BuildContext context) async {
     final confirmed = await ResetMatchDialog.show(context);
 
-    if (confirmed == true && context.mounted) {
-      _countdownResetTrigger++;
-      _stopCheering();
-      _update(context, match.copyWith(rounds: []));
+    if (confirmed != true || !context.mounted) return;
+    // The game may have been ended while the dialog was open.
+    if (match.endedAt != null) {
+      _showEndedToast(context);
+      return;
     }
+    _countdownResetTrigger++;
+    _stopCheering();
+    _update(context, match.copyWith(rounds: []));
   }
 
   Future<void> _startNewGame(BuildContext context) async {

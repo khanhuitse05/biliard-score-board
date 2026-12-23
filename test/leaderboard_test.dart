@@ -93,6 +93,16 @@ void main() {
     expect(board['Bino']!.games, 2);
   });
 
+  test('a game left half way through a round is left out', () {
+    final board = _board([
+      _game(['Bino', 'Damy'], [
+        [1, -1],
+        [5, 0],
+      ]),
+    ]);
+    expect(board, isEmpty);
+  });
+
   test('two players with one name count as one, in one game', () {
     final board = _board([
       _game(['Bino', 'Bino', 'Damy'], [

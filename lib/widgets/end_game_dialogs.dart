@@ -21,7 +21,7 @@ bool warnIfUnbalanced(BuildContext context, MatchModel match) {
   return true;
 }
 
-/// Asks before stopping the clock. True when the user confirms.
+/// Asks before ending the game. True when the user confirms.
 Future<bool> confirmEndGame(
   BuildContext context, {
   required Duration playTime,
@@ -33,7 +33,7 @@ Future<bool> confirmEndGame(
       title: const Text('End game?'),
       content: Text(
         [
-          'This stops the clock at ${formatPlayTime(playTime)}.',
+          'Play time is ${formatPlayTime(playTime)}, up to the last score.',
           if (!scoresBalanced) 'Scores do not add up to 0 yet.',
           'You can resume the game later.',
         ].join(' '),
@@ -60,7 +60,7 @@ Future<bool> confirmEndGame(
   return confirmed ?? false;
 }
 
-/// Asks whether the time since the game ended was still play time. Returns
+/// Asks whether the time since the last score was still play time. Returns
 /// null when the user does not want to resume after all.
 Future<bool?> askToCountGap(BuildContext context, {required Duration gap}) {
   return showDialog<bool>(
@@ -68,7 +68,7 @@ Future<bool?> askToCountGap(BuildContext context, {required Duration gap}) {
     builder: (ctx) => AlertDialog(
       title: const Text('Resume game'),
       content: Text(
-        'This game ended ${formatPlayTime(gap)} ago. '
+        'The last score was ${formatPlayTime(gap)} ago. '
         'Count that time as play time?',
       ),
       actions: [

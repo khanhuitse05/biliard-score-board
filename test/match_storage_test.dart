@@ -5,12 +5,37 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:score_board/cubit/match_board_cubit.dart';
+import 'package:score_board/main.dart';
 import 'package:score_board/models/match.dart';
+import 'package:score_board/models/round.dart';
 import 'package:score_board/screens/history_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Map<String, dynamic> _game(int i) =>
     (MatchModel.createDefault().toJson())..['id'] = 'game$i';
+
+/// A game whose last score was [ago].
+Map<String, dynamic> _playedGame(
+  int i,
+  Duration ago, {
+  GameMode mode = GameMode.zeroSum,
+}) {
+  final time = DateTime.now().subtract(ago);
+  final match = mode == GameMode.zeroSum
+      ? MatchModel.createDefault()
+      : MatchModel.createRaceDefault();
+  return match.copyWith(
+    id: 'game$i',
+    createdAt: time.subtract(const Duration(minutes: 5)),
+    rounds: [
+      RoundModel(
+        index: 1,
+        entries: [RoundEntry(playerId: 'p1', delta: 1)],
+        createdAt: time,
+      ),
+    ],
+  ).toJson();
+}
 
 /// Saved data as this version writes it.
 Map<String, Object> _saved(List<Map<String, dynamic>> games) => {
@@ -49,13 +74,13 @@ void main() {
       final cubit = await _start({
         'matches_damaged': jsonEncode([_game(1), damaged, _game(3)]),
         'matches': jsonEncode([
-          _game(1)..['tableRateCents'] = 6000,
+          _game(1)..['tableFeeCents'] = 6000,
           _game(3),
           _game(4),
         ]),
       });
       expect(_ids(cubit), ['game1', 'game3', 'game4']);
-      expect(cubit.state.matches.first.tableRate, 6000);
+      expect(cubit.state.matches.first.tableFee, 6000);
       expect(cubit.state.unreadable.single.id, 'game2');
 
       final prefs = await SharedPreferences.getInstance();
@@ -104,7 +129,7 @@ void main() {
     test('survive changes, and return once they can be read', () async {
       final cubit = await _start(_saved([_game(1), broken, _game(3)]));
       expect(_ids(cubit), ['game1', 'game3']);
-      await cubit.editMatch('game3', (m) => m.copyWith(tableRate: 100));
+      await cubit.editMatch('game3', (m) => m.copyWith(tableFee: 100));
       await cubit.newMatch();
 
       // Stands in for an update that can read the game.
@@ -167,7 +192,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('match_game1', 'untouched');
     await cubit.updateMatch(
-      cubit.state.currentMatch!.copyWith(tableRate: 1234),
+      cubit.state.currentMatch!.copyWith(tableFee: 1234),
     );
     expect(prefs.getString('match_game1'), 'untouched');
     expect(prefs.getString('match_game2'), contains('1234'));
@@ -210,5 +235,65 @@ void main() {
       expect(restarted.state.currentMatch!.id, id);
       expect(restarted.state.matches.first.endedAt, isNotNull);
     });
+
+    for (final mode in GameMode.values) {
+      test('a game left over an hour ago is ended: ${mode.name}', () async {
+        final game = _playedGame(1, const Duration(minutes: 61), mode: mode);
+        final cubit = await _start(_saved([game]));
+        final match = cubit.state.currentMatch!;
+        expect(match.id, 'game1');
+        expect(match.endedAt, match.lastScoredAt);
+        // Saved as well.
+        final restarted = await _start();
+        expect(restarted.state.matches.single.endedAt, match.endedAt);
+      });
+    }
+
+    test('a game played within the hour goes on', () async {
+      final cubit = await _start(
+        _saved([_playedGame(1, const Duration(minutes: 59))]),
+      );
+      expect(cubit.state.currentMatch!.endedAt, isNull);
+    });
+
+    test('a game without scores goes on', () async {
+      final yesterday = DateTime.now().subtract(const Duration(days: 1));
+      final cubit = await _start(
+        _saved([_game(1)..['createdAt'] = yesterday.toIso8601String()]),
+      );
+      expect(cubit.state.currentMatch!.endedAt, isNull);
+    });
+  });
+
+  testWidgets('returning to the app ends a game left over an hour ago', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(
+      _saved([_playedGame(1, Duration.zero)]),
+    );
+    await tester.pumpWidget(const ScoreBoardApp());
+    // Pumped by hand, since the board keeps flashing while unbalanced.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final cubit = tester
+        .element(find.byType(Scaffold).first)
+        .read<MatchBoardCubit>();
+    expect(cubit.state.currentMatch!.endedAt, isNull);
+
+    await cubit.updateMatch(
+      MatchModel.fromJson(_playedGame(1, const Duration(hours: 2))),
+    );
+    await tester.pump();
+    expect(cubit.state.currentMatch!.endedAt, isNull);
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    expect(cubit.state.currentMatch!.endedAt, isNotNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 3));
   });
 }

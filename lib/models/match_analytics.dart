@@ -55,7 +55,7 @@ class MatchAnalytics {
     }
 
     return MatchAnalytics._(
-      start: match.createdAt,
+      start: match.startedAt ?? match.createdAt,
       end: end,
       points: points,
       players: players,

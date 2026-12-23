@@ -74,6 +74,16 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
       defaultPlayers: defaultPlayers,
       unreadable: unreadable,
     ));
+    await endIdleGame();
+  }
+
+  /// Ends the game on the board, at its last score, when it was left without
+  /// ending it. Meant for when the app is opened.
+  Future<void> endIdleGame() async {
+    final now = DateTime.now();
+    final current = state.currentMatch;
+    if (current == null || !current.isIdleAt(now)) return;
+    await editMatch(current.id, (match) => match.autoEnded(now));
   }
 
   /// Moves games saved together in one list to a key each.
@@ -260,7 +270,8 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
   }
 
   Future<void> newMatch() {
-    // Prices rarely change between games, so carry them over.
+    // The point value rarely changes between games, so carry it over. The table
+    // fee is for one game only.
     final previous = state.matches.where((m) => !m.isRaceMode);
     final names = _newGameNames(state.defaultPlayers);
     return _startMatch(
@@ -268,7 +279,6 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
           ? MatchModel.createDefault(names: names)
           : MatchModel.createDefault(
               names: names,
-              tableRate: previous.last.tableRate,
               pointValue: previous.last.pointValue,
             ),
     );
@@ -285,7 +295,7 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
   Future<void> _startMatch(MatchModel newMatch) async {
     final current = state.currentMatch;
     // A race that never started has no result to seal. Đánh Đền always gets
-    // sealed. Not at the current time, since the table may have been idle.
+    // sealed.
     if (current != null &&
         current.endedAt == null &&
         (current.rounds.isNotEmpty || !current.isRaceMode)) {

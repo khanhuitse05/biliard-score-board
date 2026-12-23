@@ -9,7 +9,7 @@ import '../utils/format.dart';
 import 'charge_sheets.dart';
 import 'player_label.dart';
 
-const _commonTableRates = [500, 1000, 2000, 4000, 6000, 8000, 10000];
+const _commonTableFees = [500, 1000, 2000, 4000, 6000, 8000, 10000];
 const _commonPointValues = [100, 200, 500, 1000, 2000, 5000, 10000];
 
 /// The bill of a match: one line per player, with what they gain or owe from
@@ -31,14 +31,14 @@ class ChargesView extends StatelessWidget {
 
   bool get _isReadOnly => onChange == null;
 
-  Future<void> _editRate(BuildContext context) async {
-    final rate = await showPriceSheet(
+  Future<void> _editTableFee(BuildContext context) async {
+    final fee = await showPriceSheet(
       context,
-      title: 'Table Fee',
-      price: match.tableRate,
-      common: _commonTableRates,
+      title: 'Total table fee',
+      price: match.tableFee,
+      common: _commonTableFees,
     );
-    if (rate != null) onChange!((m) => m.copyWith(tableRate: rate));
+    if (fee != null) onChange!((m) => m.copyWith(tableFee: fee));
   }
 
   Future<void> _editPointValue(BuildContext context) async {
@@ -113,9 +113,9 @@ class ChargesView extends StatelessWidget {
       name: const SizedBox.shrink(),
       table: _PriceHeader(
         title: 'Table',
-        price: match.tableRate > 0 ? formatMoney(bill.tableFee) : null,
-        editTooltip: 'Edit price per hour',
-        onEdit: _isReadOnly ? null : () => _editRate(context),
+        price: bill.tableFee > 0 ? formatMoney(bill.tableFee) : null,
+        editTooltip: 'Edit total table fee',
+        onEdit: _isReadOnly ? null : () => _editTableFee(context),
       ),
       points: _PriceHeader(
         title: 'Points',
@@ -140,7 +140,7 @@ class ChargesView extends StatelessWidget {
     final row = _BillRow(
       name: PlayerLabel(player: entry.player, fontSize: 16),
       table: _Amount(
-        money: match.tableRate > 0 ? formatMoneyDelta(-entry.tableShare) : null,
+        money: bill.tableFee > 0 ? formatMoneyDelta(-entry.tableShare) : null,
         source: formatPlayTime(entry.playTime),
       ),
       points: _Amount(
@@ -343,8 +343,7 @@ class _Amount extends StatelessWidget {
   }
 }
 
-/// A column title with the table fee or point value, and a way to change the
-/// price behind it.
+/// A column title with the table fee or point value, and a way to change it.
 class _PriceHeader extends StatelessWidget {
   const _PriceHeader({
     required this.title,

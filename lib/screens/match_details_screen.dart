@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
@@ -40,27 +38,7 @@ class MatchDetailsScreen extends StatefulWidget {
 }
 
 class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
-  /// Shared by every figure on the screen, so that they agree. Moves on now
-  /// and then because play time grows until the first score.
-  DateTime _now = DateTime.now();
-  late final Timer _clock;
-
   bool _isSaving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _clock = Timer.periodic(
-      const Duration(seconds: 30),
-      (_) => setState(() => _now = DateTime.now()),
-    );
-  }
-
-  @override
-  void dispose() {
-    _clock.cancel();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -78,46 +56,42 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
 
   Future<void> _endGame(BuildContext context, MatchModel match) async {
     if (warnIfUnbalanced(context, match)) return;
-    final now = DateTime.now();
     final confirmed = await confirmEndGame(
       context,
-      // Ending it by hand counts the time since the last score too.
-      playTime: match.ended(now).durationAt(now),
-      scoresBalanced: Bill.of(match, now: now).pointsBalanced,
+      playTime: match.duration,
+      scoresBalanced: Bill.of(match).pointsBalanced,
     );
     if (!confirmed || !mounted) return;
-    // The time shown in the dialog, not the time it was confirmed.
-    _edit((m) => m.ended(now));
-    setState(() => _now = DateTime.now());
+    _edit((m) => m.ended(DateTime.now()));
   }
 
   Future<void> _resumeGame(BuildContext context, MatchModel match) async {
-    final gap = DateTime.now().difference(match.endedAt!);
-    // A quick undo needs no question, and neither does an empty table.
+    final now = DateTime.now();
+    // A quick undo needs no question, and neither does an empty table or a
+    // game without scores.
     final countGap =
-        gap < const Duration(minutes: 1) ||
+        match.startedAt == null ||
+            now.difference(match.endedAt!) < const Duration(minutes: 1) ||
             match.players.every((p) => p.isCheckedOut)
         ? true
-        : await askToCountGap(context, gap: gap);
+        : await askToCountGap(
+            context,
+            gap: now.difference(match.effectiveEndTime!),
+          );
     if (countGap == null || !mounted) return;
     _edit((m) => m.resumed(DateTime.now(), countGap: countGap));
-    setState(() => _now = DateTime.now());
   }
 
   Future<void> _saveImage(BuildContext context, MatchModel match) async {
-    setState(() {
-      _isSaving = true;
-      _now = DateTime.now();
-    });
+    setState(() => _isSaving = true);
     String message;
     try {
       final png = await renderWidgetToPng(
         context,
-        // Ended in the picture only, so it shows a time instead of "now".
-        _DetailsImage(match: match.autoEnded(_now)),
+        _DetailsImage(match: match),
         width: 760,
       );
-      final date = DateFormat('yyyy-MM-dd-HHmm').format(_now);
+      final date = DateFormat('yyyy-MM-dd-HHmm').format(DateTime.now());
       message = await saveImage(png, name: 'danh-den-$date');
     } catch (e, stack) {
       FlutterError.reportError(FlutterErrorDetails(exception: e, stack: stack));
@@ -143,7 +117,7 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
               style: TextStyle(fontSize: 18),
             ),
             Text(
-              _whenPlayed(match, _now),
+              _whenPlayed(match),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -159,7 +133,7 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
         top: false,
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          child: _DetailsSections(match: match, now: _now, onChange: _edit),
+          child: _DetailsSections(match: match, onChange: _edit),
         ),
       ),
     );
@@ -201,15 +175,19 @@ class _MatchDetailsScreenState extends State<MatchDetailsScreen> {
   }
 }
 
-/// Date, start and end time, and time played, such as
+/// Date, times of the first and last score, and time played, such as
 /// `22 Dec 2026, 19:00 – 21:15 (2h 15m)`.
-String _whenPlayed(MatchModel match, DateTime now) {
+String _whenPlayed(MatchModel match) {
+  final date = DateFormat('d MMM yyyy');
   final time = DateFormat('HH:mm');
-  final started = match.createdAt.toLocal();
-  final end = (match.effectiveEndTime ?? match.lastPlayedAt)?.toLocal();
-  return '${DateFormat('d MMM yyyy').format(started)}, '
-      '${time.format(started)} – ${end == null ? 'now' : time.format(end)} '
-      '(${formatPlayTime(match.durationAt(now))})';
+  final first = match.startedAt?.toLocal();
+  final last = match.lastScoredAt?.toLocal();
+  if (first == null || last == null) {
+    return '${date.format(match.createdAt.toLocal())}, no scores yet';
+  }
+  return '${date.format(first)}, '
+      '${time.format(first)} – ${time.format(last)} '
+      '(${formatPlayTime(match.duration)})';
 }
 
 /// The details as they look in the saved image: nothing to tap, and a heading
@@ -217,13 +195,11 @@ String _whenPlayed(MatchModel match, DateTime now) {
 class _DetailsImage extends StatelessWidget {
   const _DetailsImage({required this.match});
 
-  /// A match that has ended.
   final MatchModel match;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final end = match.endedAt!;
     return MediaQuery.withNoTextScaling(
       child: Material(
         color: colors.surface,
@@ -246,7 +222,7 @@ class _DetailsImage extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    _whenPlayed(match, end),
+                    _whenPlayed(match),
                     style: TextStyle(
                       color: colors.onSurfaceVariant,
                       fontSize: 13,
@@ -254,7 +230,7 @@ class _DetailsImage extends StatelessWidget {
                   ),
                 ],
               ),
-              _DetailsSections(match: match, now: end),
+              _DetailsSections(match: match),
             ],
           ),
         ),
@@ -264,27 +240,22 @@ class _DetailsImage extends StatelessWidget {
 }
 
 class _DetailsSections extends StatelessWidget {
-  const _DetailsSections({
-    required this.match,
-    required this.now,
-    this.onChange,
-  });
+  const _DetailsSections({required this.match, this.onChange});
 
   final MatchModel match;
-  final DateTime now;
 
   /// Null makes the sections read-only.
   final void Function(MatchModel Function(MatchModel match) edit)? onChange;
 
   @override
   Widget build(BuildContext context) {
-    final analytics = MatchAnalytics.of(match, now: now);
+    final analytics = MatchAnalytics.of(match);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ChargesView(
           match: match,
-          bill: Bill.of(match, now: now),
+          bill: Bill.of(match),
           onChange: onChange,
         ),
         const SizedBox(height: 28),

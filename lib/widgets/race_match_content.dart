@@ -151,7 +151,8 @@ class _RaceMatchContentState extends State<RaceMatchContent> {
 
     final finalMatch = hasWon
         ? updatedMatch.copyWith(endedAt: now)
-        : updatedMatch;
+        // It may have been ended for being idle.
+        : updatedMatch.copyWith(clearEndedAt: true);
 
     _update(context, finalMatch);
 

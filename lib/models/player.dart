@@ -35,6 +35,14 @@ class Player {
     );
   }
 
+  /// Away from the table since [time]: nothing after it counts.
+  Player leftBy(DateTime time) => copyWith(
+    sessions: [
+      for (final s in sessions)
+        s.checkOut?.isAfter(time) ?? true ? s.closedAt(time) : s,
+    ],
+  );
+
   Player copyWith({
     String? id,
     String? name,

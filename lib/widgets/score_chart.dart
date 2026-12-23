@@ -372,12 +372,15 @@ class _ScoreChartPainter extends CustomPainter {
       if (checkIn) canvas.drawCircle(center, 2.5, Paint()..color = colors.surface);
     }
 
-    for (final PlaySession session in player.sessions) {
-      // Players who started with the match need no marker.
-      if (session.checkIn.isAfter(_analytics.start)) {
-        mark(session.checkIn, checkIn: true);
+    // Only what happened during the match. Players who were there from the
+    // first score to the last need no marker.
+    bool isInMatch(DateTime time) =>
+        time.isAfter(_analytics.start) && !time.isAfter(_analytics.end);
+    for (final PlaySession(:checkIn, :checkOut) in player.sessions) {
+      if (isInMatch(checkIn)) mark(checkIn, checkIn: true);
+      if (checkOut != null && isInMatch(checkOut)) {
+        mark(checkOut, checkIn: false);
       }
-      if (session.checkOut != null) mark(session.checkOut!, checkIn: false);
     }
   }
 

@@ -36,23 +36,21 @@ class Bill {
     required this.pointsBalanced,
   });
 
-  /// The table fee is the hourly rate times the time the table was in use.
-  /// Players share it in proportion to how long each of them played. Points
-  /// only move money between players.
+  /// Players share the table fee in proportion to how long each of them
+  /// played. Points only move money between players.
   factory Bill.of(MatchModel match, {DateTime? now}) {
     final clock = now ?? DateTime.now();
     final duration = match.durationAt(clock);
-    final tableFee =
-        (match.tableRate * duration.inSeconds / Duration.secondsPerHour)
-            .round();
     final playTimes = [
       for (final p in match.players) match.playTimeFor(p, now: clock),
     ];
-    final shares = _split(tableFee, [for (final t in playTimes) t.inSeconds]);
+    final shares = _split(match.tableFee, [
+      for (final t in playTimes) t.inSeconds,
+    ]);
 
     return Bill._(
       duration: duration,
-      tableFee: tableFee,
+      tableFee: match.tableFee,
       pointsBalanced:
           match.players.fold(0, (sum, p) => sum + match.scoreFor(p.id)) == 0,
       players: [
@@ -87,10 +85,14 @@ class Bill {
   );
 
   /// Splits [units] by [weights] into whole numbers that add up to exactly
-  /// [units]. The leftovers go to the largest remainders.
+  /// [units]. The leftovers go to the largest remainders. Without any weight,
+  /// the split is even.
   static List<int> _split(int units, List<int> weights) {
     final totalWeight = weights.fold(0, (sum, w) => sum + w);
-    if (totalWeight == 0) return List.filled(weights.length, 0);
+    if (totalWeight == 0) {
+      if (weights.isEmpty) return const [];
+      return _split(units, List.filled(weights.length, 1));
+    }
 
     final shares = [for (final w in weights) units * w ~/ totalWeight];
     final byRemainder = List.generate(weights.length, (i) => i)
