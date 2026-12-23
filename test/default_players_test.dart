@@ -84,7 +84,7 @@ void main() {
   });
 
   group('edit screen', () {
-    // Opens the screen the way a user does: from the edit player sheet.
+    // Opens the screen the way a user does: from the edit player dialog.
     Future<MatchBoardCubit> open(WidgetTester tester) async {
       SharedPreferences.setMockInitialValues({});
       tester.view
@@ -103,13 +103,13 @@ void main() {
       );
       await tester.longPress(find.text('Player 1'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Edit default names'));
+      await tester.tap(find.text('Edit default names'));
       await tester.pumpAndSettle();
       expect(find.byType(DefaultPlayersScreen), findsOneWidget);
       return cubit;
     }
 
-    testWidgets('adds a name, which the sheet then offers', (tester) async {
+    testWidgets('adds a name, which the dialog then offers', (tester) async {
       final cubit = await open(tester);
       await tester.tap(find.text('Add name'));
       await tester.pumpAndSettle();
@@ -135,6 +135,8 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ActionChip, 'Tèo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(_playing(cubit), ['Tèo', 'Player 2']);
     });

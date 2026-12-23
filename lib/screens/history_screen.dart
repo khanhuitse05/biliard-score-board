@@ -4,168 +4,412 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 
 import '../cubit/match_board_cubit.dart';
+import '../models/color.dart';
 import '../models/match.dart';
+import '../models/player.dart';
+import '../utils/format.dart';
 import '../widgets/lock_toast.dart';
 import 'leaderboard_screen.dart';
 import 'match_details_screen.dart';
 
-class HistoryScreen extends StatelessWidget {
-  const HistoryScreen({
-    super.key,
-    required this.matches,
-    required this.currentMatchId,
-  });
+/// All saved games by day, latest first. Pops with the game to open on the
+/// board.
+class HistoryScreen extends StatefulWidget {
+  const HistoryScreen({super.key});
 
-  final List<MatchModel> matches;
-  final String? currentMatchId;
+  @override
+  State<HistoryScreen> createState() => _HistoryScreenState();
+}
+
+class _HistoryScreenState extends State<HistoryScreen> {
+  /// Null shows the games of every mode.
+  GameMode? _mode;
 
   @override
   Widget build(BuildContext context) {
-    final sortedMatches = List<MatchModel>.from(matches)
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    // Game details can end or resume a game, so follow the latest versions.
+    final state = context.watch<MatchBoardCubit>().state;
+    final matches = [
+      for (final match in state.matches)
+        if (_mode == null || match.gameMode == _mode) match,
+    ]..sort((a, b) => _playedAt(b).compareTo(_playedAt(a)));
+    final now = DateTime.now();
+
+    final filter = SegmentedButton<GameMode?>(
+      showSelectedIcon: false,
+      segments: [
+        const ButtonSegment(value: null, label: Text('All')),
+        ButtonSegment(
+          value: GameMode.zeroSum,
+          label: Text(GameMode.zeroSum.displayName),
+        ),
+        const ButtonSegment(value: GameMode.raceToRacks, label: Text('Race')),
+      ],
+      selected: {_mode},
+      onSelectionChanged: (selected) {
+        HapticFeedback.selectionClick();
+        setState(() => _mode = selected.single);
+      },
+    );
+    // Narrow windows and large text leave no room beside the title.
+    final media = MediaQuery.of(context);
+    final filterBelow =
+        media.size.width - media.padding.horizontal <
+        media.textScaler.scale(500);
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('History'),
+        bottom: filterBelow
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(56),
+                child: SizedBox(
+                  height: 56,
+                  child: Center(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: filter,
+                    ),
+                  ),
+                ),
+              )
+            : null,
         actions: [
-          TextButton.icon(
+          if (!filterBelow) filter,
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: 'Leaderboard',
+            color: Theme.of(context).colorScheme.primary,
+            icon: const Icon(Icons.leaderboard_rounded),
             onPressed: () {
               HapticFeedback.selectionClick();
               LeaderboardScreen.open(context);
             },
-            icon: const Icon(Icons.leaderboard_rounded, size: 20),
-            label: const Text('Leaderboard'),
           ),
           const SizedBox(width: 8),
         ],
       ),
-      body: ListView.builder(
-        itemCount: sortedMatches.length + 1,
-        itemBuilder: (context, index) {
-          if (index == 0) return const _UnreadableGames();
-          final match = sortedMatches[index - 1];
-          final isCurrent = match.id == currentMatchId;
-          final isRace = match.isRaceMode;
-
-          return ListTile(
-            title: Row(
+      body: SafeArea(
+        top: false,
+        // The list scrolls behind the home indicator instead of stopping there.
+        bottom: false,
+        child: ListView.builder(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            0,
+            16,
+            16 + MediaQuery.paddingOf(context).bottom,
+          ),
+          itemCount: matches.isEmpty ? 2 : matches.length + 1,
+          itemBuilder: (context, index) {
+            if (index == 0) return const _UnreadableGames();
+            if (matches.isEmpty) return _NoGames(mode: _mode);
+            final match = matches[index - 1];
+            final day = DateUtils.dateOnly(_playedAt(match));
+            final startsDay =
+                index == 1 ||
+                day != DateUtils.dateOnly(_playedAt(matches[index - 2]));
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: isRace
-                        ? const Color(0xFF00E5FF).withValues(alpha: 0.15)
-                        : Colors.purple.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                      color: isRace
-                          ? const Color(0xFF00E5FF).withValues(alpha: 0.6)
-                          : Colors.purple.withValues(alpha: 0.6),
-                      width: 1,
-                    ),
-                  ),
-                  child: Text(
-                    isRace ? 'Race to ${match.raceTarget}' : 'Đánh Đền',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: isRace ? const Color(0xFF00E5FF) : Colors.purple[300],
-                    ),
-                  ),
+                if (startsDay) _DayHeader(day: day, now: now),
+                _GameCard(
+                  match: match,
+                  isOnBoard: match.id == state.currentMatch?.id,
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    DateFormat('y d MMM - HH:mm').format(
-                      (match.startedAt ?? match.createdAt).toLocal(),
-                    ),
-                    style: TextStyle(
-                      fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (isCurrent)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.green.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: const Text(
-                      'ACTIVE',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.green,
-                      ),
-                    ),
-                  ),
               ],
-            ),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(_summaryForMatch(match)),
-                  const SizedBox(height: 4),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.timer_outlined,
-                        size: 13,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        match.formattedDuration,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            trailing: isRace
-                ? const Icon(Icons.chevron_right)
-                : IconButton(
-                    tooltip: 'Game details',
-                    icon: const Icon(Icons.insights_rounded),
-                    onPressed: () {
-                      HapticFeedback.selectionClick();
-                      MatchDetailsScreen.open(context, match);
-                    },
-                  ),
-            onTap: () {
-              HapticFeedback.selectionClick();
-              Navigator.of(context).pop(match);
-            },
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
+}
 
-  String _summaryForMatch(MatchModel match) {
-    if (match.isRaceMode) {
-      final winner = match.raceWinner;
-      return match.players.map((p) {
-        final score = match.scoreFor(p.id);
-        final isWinner = winner != null && winner.id == p.id;
-        return '${p.name}: $score${isWinner ? ' 🏆' : ''}';
-      }).join('   •   ');
-    }
-    return match.players
-        .map((p) => '${p.name}: ${match.scoreFor(p.id)}')
-        .join('\n');
+DateTime _playedAt(MatchModel match) =>
+    (match.startedAt ?? match.createdAt).toLocal();
+
+class _NoGames extends StatelessWidget {
+  const _NoGames({required this.mode});
+
+  final GameMode? mode;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 48),
+      child: Text(
+        switch (mode) {
+          null => 'No games yet',
+          GameMode.zeroSum => 'No ${GameMode.zeroSum.displayName} games yet',
+          GameMode.raceToRacks => 'No races yet',
+        },
+        textAlign: TextAlign.center,
+        style: const TextStyle(fontSize: 16),
+      ),
+    );
   }
 }
 
+class _DayHeader extends StatelessWidget {
+  const _DayHeader({required this.day, required this.now});
+
+  final DateTime day;
+  final DateTime now;
+
+  String get _label {
+    if (DateUtils.isSameDay(day, now)) return 'Today';
+    if (DateUtils.isSameDay(day, DateTime(now.year, now.month, now.day - 1))) {
+      return 'Yesterday';
+    }
+    return DateFormat(
+      day.year == now.year ? 'EEE d MMM' : 'EEE d MMM y',
+    ).format(day);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      header: true,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 8, 4, 6),
+        child: Text(
+          _label,
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            fontSize: 13,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One game with everyone's score. Opens it on the board when tapped.
+class _GameCard extends StatelessWidget {
+  const _GameCard({required this.match, required this.isOnBoard});
+
+  final MatchModel match;
+  final bool isOnBoard;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final time = DateFormat('HH:mm').format(_playedAt(match));
+    final played = match.lastScoredAt == null
+        ? 'No scores yet'
+        : formatPlayTime(match.duration);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: colors.surfaceContainerLowest,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: isOnBoard ? colors.primary : colors.outlineVariant,
+          ),
+        ),
+        child: InkWell(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            Navigator.of(context).pop(match);
+          },
+          child: Padding(
+            padding: const EdgeInsets.only(left: 12, bottom: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Reaches the edge, so that the icon in its button lines up
+                // with the scores.
+                Row(
+                  children: [
+                    Expanded(
+                      child: Wrap(
+                        spacing: 12,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            match.isRaceMode
+                                ? 'Race to ${match.raceTarget}'
+                                : match.gameMode.displayName,
+                            style: const TextStyle(fontSize: 15),
+                          ),
+                          Text(
+                            '$time · $played',
+                            style: TextStyle(
+                              color: colors.onSurfaceVariant,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (isOnBoard) const _OnBoardBadge(),
+                    if (match.isRaceMode)
+                      SizedBox.square(
+                        dimension: 48,
+                        child: Icon(
+                          Icons.chevron_right_rounded,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      )
+                    else
+                      IconButton(
+                        tooltip: 'Game details',
+                        color: colors.primary,
+                        icon: const Icon(Icons.insights_rounded),
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          MatchDetailsScreen.open(context, match);
+                        },
+                      ),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: _Scores(match: match),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Marks the game that the board shows, which may have ended.
+class _OnBoardBadge extends StatelessWidget {
+  const _OnBoardBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: colors.primaryContainer,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        'On board',
+        style: TextStyle(color: colors.onPrimaryContainer, fontSize: 12),
+      ),
+    );
+  }
+}
+
+/// Everyone's score, highest first, in equal columns. Takes as few rows as fit,
+/// filled evenly so that nobody ends up alone on the last one.
+class _Scores extends StatelessWidget {
+  const _Scores({required this.match});
+
+  static const _gap = 8.0;
+  static const _minWidth = 140.0;
+
+  final MatchModel match;
+
+  @override
+  Widget build(BuildContext context) {
+    final scores = {for (final p in match.players) p.id: match.scoreFor(p.id)};
+    final order = {for (final (i, p) in match.players.indexed) p.id: i};
+    final players = [...match.players]
+      ..sort((a, b) {
+        final byScore = scores[b.id]!.compareTo(scores[a.id]!);
+        // Sorting does not keep ties in place by itself.
+        return byScore != 0 ? byScore : order[a.id]!.compareTo(order[b.id]!);
+      });
+    if (players.isEmpty) return const SizedBox.shrink();
+
+    final best = scores[players.first.id]!;
+    final raceWinner = match.raceWinner;
+    bool isTop(Player player) => match.isRaceMode
+        ? player.id == raceWinner?.id
+        : best > 0 && scores[player.id] == best;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final fitting = ((constraints.maxWidth + _gap) / (_minWidth + _gap))
+            .floor()
+            .clamp(1, players.length);
+        final rows = (players.length / fitting).ceil();
+        final columns = (players.length / rows).ceil();
+        final width = (constraints.maxWidth - _gap * (columns - 1)) / columns;
+        return Wrap(
+          spacing: _gap,
+          runSpacing: _gap,
+          children: [
+            for (final player in players)
+              SizedBox(
+                // Rounded down, so that rounding never breaks the row early.
+                width: width.floorToDouble(),
+                child: _Score(
+                  player: player,
+                  score: match.isRaceMode
+                      ? '${scores[player.id]}'
+                      : formatDelta(scores[player.id]!),
+                  isTop: isTop(player),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _Score extends StatelessWidget {
+  const _Score({
+    required this.player,
+    required this.score,
+    required this.isTop,
+  });
+
+  final Player player;
+  final String score;
+
+  /// Won the race, or has the most points in a Đánh Đền game.
+  final bool isTop;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: isTop
+            ? kTopScoreColor
+            : Theme.of(context).colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              color: playerChartColor(player.color),
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              player.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 14),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(score, style: const TextStyle(fontSize: 16)),
+        ],
+      ),
+    );
+  }
+}
 
 /// Tells about saved games that are damaged. Takes no space without any.
 class _UnreadableGames extends StatelessWidget {

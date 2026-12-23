@@ -156,15 +156,12 @@ void main() {
         MaterialApp(
           home: BlocProvider.value(
             value: cubit,
-            child: HistoryScreen(
-              matches: cubit.state.matches,
-              currentMatchId: 'game1',
-            ),
+            child: const HistoryScreen(),
           ),
         ),
       );
       expect(find.text('1 game could not be opened'), findsOneWidget);
-      expect(find.text('ACTIVE'), findsOneWidget);
+      expect(find.text('On board'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Copy data'));
       await tester.pumpAndSettle();

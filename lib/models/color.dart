@@ -13,6 +13,9 @@ const List<Color> kPlayerColors = <Color>[
   Color(0xFF827717), // Olive
 ];
 
+/// Fills the highest score in lists of results.
+const Color kTopScoreColor = Color(0xFFFFF0C7);
+
 /// The color for a player joining others who already use [used]. Repeats one
 /// only when all are taken, starting with the least used.
 Color nextPlayerColor(Iterable<Color> used) {

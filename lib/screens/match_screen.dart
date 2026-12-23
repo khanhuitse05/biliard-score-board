@@ -11,18 +11,19 @@ import '../cubit/match_board_state.dart';
 import '../models/match.dart';
 import '../models/player.dart';
 import '../models/round.dart';
-import '../widgets/add_player_sheet.dart';
 import '../widgets/balance_pill.dart';
 import '../widgets/lock_button.dart';
 import '../widgets/end_game_dialogs.dart';
 import '../widgets/lock_toast.dart';
 import '../widgets/new_game_dialog.dart';
-import '../widgets/options_sheet.dart';
+import '../widgets/options_panel.dart';
 import '../widgets/player_column.dart';
+import '../widgets/player_dialog.dart';
 import '../widgets/race_match_content.dart';
 import '../widgets/reset_match_dialog.dart';
 import '../widgets/round_button.dart';
 import '../widgets/round_history_sheet.dart';
+import 'leaderboard_screen.dart';
 import 'match_details_screen.dart';
 
 class MatchScreen extends StatelessWidget {
@@ -391,18 +392,15 @@ class _MatchContentState extends State<_MatchContent>
     }
   }
 
-  Future<void> _showRoundHistory(BuildContext context) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => RoundHistorySheet(
-        match: match,
-        onShowDetails: () => MatchDetailsScreen.open(context, match),
-      ),
+  void _showRoundHistory(BuildContext context) {
+    RoundHistorySheet.show(
+      context,
+      match: match,
+      onShowDetails: () => MatchDetailsScreen.open(context, match),
     );
   }
 
-  void _openPlayerSheet(BuildContext context, {Player? player}) {
+  void _openPlayerDialog(BuildContext context, {Player? player}) {
     if (_isLocked && player != null) {
       showToast(context, 'Screen locked');
       _triggerLockFlicker();
@@ -413,51 +411,33 @@ class _MatchContentState extends State<_MatchContent>
       _showEndedToast(context);
       return;
     }
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => BlocProvider.value(
-        value: context.read<MatchBoardCubit>(),
-        child: AddPlayerSheet(
-          match: match,
-          player: player,
-          onSave: (edit) => _edit(context, edit),
-          onRemove: player != null
-              ? () => _removePlayer(context, player)
-              : null,
-          onTogglePresence: player != null && !ended
-              ? (name) => _togglePresence(context, player.id, name)
-              : null,
-          checkOutBlockedReason: player != null && _isHoldingOpenRound(player.id)
-              ? 'Balance this round first'
-              : null,
-        ),
+    PlayerDialog.show(
+      context,
+      PlayerDialog(
+        match: match,
+        player: player,
+        onSave: (edit) => _edit(context, edit),
+        onRemove: player != null && match.canRemove(player.id)
+            ? () => _removePlayer(context, player.id)
+            : null,
+        onTogglePresence: player != null && !ended
+            ? (name) => _togglePresence(context, player.id, name)
+            : null,
+        checkOutBlockedReason: player != null && _isHoldingOpenRound(player.id)
+            ? 'Balance this round first'
+            : null,
       ),
     );
   }
 
-  void _removePlayer(BuildContext context, Player player) {
-    // Removing them would silently drop money they owe or are owed.
-    final reason = match.charges.any((c) => c.playerId == player.id)
-        ? 'charges'
-        : match.rounds.any((r) => r.totalForPlayer(player.id) != 0)
-        ? 'points'
-        : null;
-    if (reason != null) {
-      showToast(
-        context,
-        match.endedAt == null
-            ? '${player.name} has $reason. Check out instead.'
-            : '${player.name} has $reason, so they stay in this game.',
-        duration: const Duration(seconds: 2),
-      );
-      return;
-    }
+  void _removePlayer(BuildContext context, String playerId) {
     _edit(
       context,
-      (match) => match.copyWith(
-        players: match.players.where((p) => p.id != player.id).toList(),
-      ),
+      (match) => match.canRemove(playerId)
+          ? match.copyWith(
+              players: match.players.where((p) => p.id != playerId).toList(),
+            )
+          : match,
     );
   }
 
@@ -467,8 +447,8 @@ class _MatchContentState extends State<_MatchContent>
       _isRoundInvalid && match.rounds.last.totalForPlayer(playerId) != 0;
 
   void _togglePresence(BuildContext context, String playerId, String name) {
-    // The round may have advanced while the sheet was open, so start from the
-    // latest match instead of the one the sheet was built with.
+    // The round may have advanced while the dialog was open, so start from the
+    // latest match instead of the one the dialog was built with.
     final current = context.read<MatchBoardCubit>().state.currentMatch;
     if (current == null) return;
     final toggled = current.togglePresence(playerId, DateTime.now());
@@ -483,17 +463,17 @@ class _MatchContentState extends State<_MatchContent>
     );
   }
 
-  void _showOptionsSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => OptionsSheet(
-        isRaceMode: false,
-        onAddPlayer: () => _openPlayerSheet(context),
+  void _showOptions(BuildContext context) {
+    OptionsPanel.show(
+      context,
+      OptionsPanel(
+        title: match.gameMode.displayName,
+        onAddPlayer: () => _openPlayerDialog(context),
         // It would leave an ended game with no scores.
         onResetMatch: match.endedAt == null ? () => _resetMatch(context) : null,
         onNewGame: () => _startNewGame(context),
         onShowHistory: widget.onOpenHistory,
+        onShowLeaderboard: () => LeaderboardScreen.open(context),
         onShowDetails: () => MatchDetailsScreen.open(context, match),
       ),
     );
@@ -516,7 +496,7 @@ class _MatchContentState extends State<_MatchContent>
       onTapPlus: () => _changeScore(context, player, 1),
       onTapMinus: () => _changeScore(context, player, -1),
       onSwipeDelta: (delta) => _changeScore(context, player, delta),
-      onLongPress: () => _openPlayerSheet(context, player: player),
+      onLongPress: () => _openPlayerDialog(context, player: player),
     );
   }
 
@@ -598,7 +578,7 @@ class _MatchContentState extends State<_MatchContent>
                           children: [
                             _circleIconButton(
                               icon: Icons.more_vert,
-                              onTap: () => _showOptionsSheet(context),
+                              onTap: () => _showOptions(context),
                             ),
                             RoundButton(
                               roundIndex: _currentRoundIndex,

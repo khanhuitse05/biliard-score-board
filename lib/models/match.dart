@@ -455,6 +455,12 @@ class MatchModel {
     );
   }
 
+  /// Whether [playerId] can leave without a trace. Removing someone with points
+  /// or charges would silently drop money they owe or are owed.
+  bool canRemove(String playerId) =>
+      charges.every((c) => c.playerId != playerId) &&
+      rounds.every((r) => r.totalForPlayer(playerId) == 0);
+
   int lastDeltaFor(String playerId) {
     for (var i = rounds.length - 1; i >= 0; i--) {
       final round = rounds[i];

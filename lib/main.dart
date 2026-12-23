@@ -89,15 +89,11 @@ class _RootView extends StatelessWidget {
 
   Future<void> _openHistory(BuildContext context) async {
     final cubit = context.read<MatchBoardCubit>();
-    final state = cubit.state;
     final selected = await Navigator.of(context).push<MatchModel>(
       MaterialPageRoute(
         builder: (_) => BlocProvider.value(
           value: cubit,
-          child: HistoryScreen(
-            matches: state.matches,
-            currentMatchId: state.currentMatch?.id,
-          ),
+          child: const HistoryScreen(),
         ),
       ),
     );

@@ -168,14 +168,11 @@ void main() {
         MaterialApp(
           home: BlocProvider.value(
             value: cubit,
-            child: HistoryScreen(
-              matches: cubit.state.matches,
-              currentMatchId: null,
-            ),
+            child: const HistoryScreen(),
           ),
         ),
       );
-      await tester.tap(find.text('Leaderboard'));
+      await tester.tap(find.byTooltip('Leaderboard'));
       await tester.pumpAndSettle();
     }
 

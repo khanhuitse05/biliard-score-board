@@ -6,12 +6,16 @@ import 'package:score_board/cubit/match_board_cubit.dart';
 import 'package:score_board/models/color.dart';
 import 'package:score_board/models/play_session.dart';
 import 'package:score_board/models/round.dart';
+import 'package:score_board/screens/leaderboard_screen.dart';
 import 'package:score_board/screens/match_details_screen.dart';
 import 'package:score_board/screens/match_screen.dart';
 import 'package:score_board/widgets/balance_pill.dart';
 import 'package:score_board/widgets/lock_button.dart';
 import 'package:score_board/widgets/new_game_dialog.dart';
+import 'package:score_board/widgets/options_panel.dart';
 import 'package:score_board/widgets/player_column.dart';
+import 'package:score_board/widgets/player_dialog.dart';
+import 'package:score_board/widgets/round_history_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _notch = EdgeInsets.fromLTRB(59, 0, 59, 21);
@@ -55,7 +59,7 @@ Future<void> _pumpSheet(WidgetTester tester) async {
 Future<void> _addPlayer(WidgetTester tester, String? name) async {
   await tester.tap(find.byIcon(Icons.more_vert));
   await _pumpSheet(tester);
-  await tester.tap(find.text('Add new player'));
+  await tester.tap(find.text('Add player'));
   await _pumpSheet(tester);
   final button = name == null
       ? find.widgetWithText(FilledButton, 'Add')
@@ -178,7 +182,7 @@ void main() {
     await _finishTimers(tester);
   });
 
-  testWidgets('game details open from the options sheet', (tester) async {
+  testWidgets('game details open from the options', (tester) async {
     await _pumpBoard(tester);
     await tester.tap(find.byIcon(Icons.more_vert));
     await tester.pumpAndSettle();
@@ -190,12 +194,82 @@ void main() {
     await _finishTimers(tester);
   });
 
+  testWidgets('all options fit beside the notch without scrolling', (
+    tester,
+  ) async {
+    await _pumpBoard(tester);
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    for (final label in [
+      'Add player',
+      'Game details',
+      'Reset match',
+      'New game',
+      'History',
+      'Leaderboard',
+    ]) {
+      final rect = tester.getRect(find.text(label));
+      expect(rect.left, greaterThan(_notch.left), reason: label);
+      expect(
+        rect.bottom,
+        lessThan(_screen.height - _notch.bottom),
+        reason: label,
+      );
+    }
+    // Beside the panel is the board, and tapping it closes the panel.
+    await tester.tapAt(const Offset(700, 200));
+    await tester.pumpAndSettle();
+    expect(find.byType(OptionsPanel), findsNothing);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('a fling to the left closes the options', (tester) async {
+    await _pumpBoard(tester);
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.fling(find.text('This game'), const Offset(-150, 0), 1000);
+    await tester.pumpAndSettle();
+    expect(find.byType(OptionsPanel), findsNothing);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('a race only offers what applies to it', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    await cubit.newRaceMatch();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    expect(find.text('Add player'), findsNothing);
+    expect(find.text('Game details'), findsNothing);
+    expect(find.text('Reset match'), findsOneWidget);
+    await tester.tap(find.text('Leaderboard'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LeaderboardScreen), findsOneWidget);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('a race player can only be renamed', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    await cubit.newRaceMatch();
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('Player 2'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlayerDialog), findsOneWidget);
+    expect(find.text('Check out'), findsNothing);
+    expect(find.text('Remove'), findsNothing);
+    await tester.tap(find.text('Bino'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(cubit.state.currentMatch!.players.last.name, 'Bino');
+    await _finishTimers(tester);
+  });
+
   testWidgets('a player added during a game is checked in', (tester) async {
     final cubit = await _pumpBoard(tester);
     final before = DateTime.now();
     await tester.tap(find.byIcon(Icons.more_vert));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add new player'));
+    await tester.tap(find.text('Add player'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Bino'));
     await tester.pumpAndSettle();
@@ -252,6 +326,10 @@ void main() {
       );
       await tester.tap(find.text('Bino'));
       await tester.pump();
+      // Nothing changes until it is saved.
+      expect(cubit.state.currentMatch!.players.last.name, 'Player 2');
+      await tester.tap(find.text('Save'));
+      await tester.pump();
       expectRoundKept(cubit);
       expect(cubit.state.currentMatch!.players.map((p) => p.name), [
         'Player 1',
@@ -265,7 +343,7 @@ void main() {
         await tester.tap(find.byIcon(Icons.more_vert));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
-        await tester.tap(find.text('Add new player'));
+        await tester.tap(find.text('Add player'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
       });
@@ -373,12 +451,35 @@ void main() {
     await tester.tap(_tile(0));
     await tester.tap(_tile(1), buttons: 2);
     await tester.pump();
-    await _removePlayer(tester, 1);
+    expect(cubit.state.currentMatch!.scoreFor('p2'), isNot(0));
+    await tester.longPress(_tile(1));
+    await _pumpSheet(tester);
+    expect(find.text('Check out'), findsOneWidget);
+    expect(find.text('Remove'), findsNothing);
+    await _finishTimers(tester);
+  });
+
+  testWidgets('everything about a player fits, also above the keyboard', (
+    tester,
+  ) async {
+    await _pumpBoard(tester);
+    await tester.longPress(_tile(0));
+    await _pumpSheet(tester);
+    final card = find.byType(PlayerDialog);
+    expect(find.descendant(of: card, matching: find.text('0')), findsOneWidget);
+    for (final label in ['Check out', 'Bino', 'Edit default names', 'Remove']) {
+      expect(find.text(label).hitTestable(), findsOneWidget, reason: label);
+    }
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+    await tester.tap(find.byType(TextField));
+    await _pumpSheet(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.text('Save').hitTestable(), findsOneWidget);
     expect(
-      find.text('Player 2 has points. Check out instead.'),
-      findsOneWidget,
+      tester.getRect(find.byType(TextField)).bottom,
+      lessThan(_screen.height - 200),
     );
-    expect(cubit.state.currentMatch!.players, hasLength(2));
     await _finishTimers(tester);
   });
 
@@ -387,7 +488,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.more_vert));
     await tester.pumpAndSettle();
     expect(find.text('Reset match'), findsOneWidget);
-    await tester.tapAt(const Offset(5, 5));
+    await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
 
     await cubit.editMatch(
@@ -397,7 +498,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byIcon(Icons.more_vert));
     await tester.pumpAndSettle();
-    expect(find.text('Show history'), findsOneWidget);
+    expect(find.text('History'), findsOneWidget);
     expect(find.text('Reset match'), findsNothing);
     await _finishTimers(tester);
   });
@@ -448,7 +549,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(find.byType(MatchDetailsScreen), findsOneWidget);
-    expect(find.text('Round history'), findsNothing);
+    expect(find.byType(RoundHistorySheet), findsNothing);
     await _finishTimers(tester);
   });
 

@@ -1,10 +1,23 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../models/color.dart';
 import '../models/match.dart';
 import '../models/player.dart';
+import '../models/round.dart';
+import '../utils/format.dart';
 
+const _numberWidth = 40.0;
+const _timeWidth = 60.0;
+
+/// Narrower than this, names cannot be told apart any more.
+const _minPlayerWidth = 76.0;
+const _sidePadding = 20.0;
+
+/// The points of every played round, latest first, with a column per player.
 class RoundHistorySheet extends StatelessWidget {
   const RoundHistorySheet({
     super.key,
@@ -15,133 +28,275 @@ class RoundHistorySheet extends StatelessWidget {
   final MatchModel match;
   final VoidCallback onShowDetails;
 
+  static Future<void> show(
+    BuildContext context, {
+    required MatchModel match,
+    required VoidCallback onShowDetails,
+  }) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: BoxConstraints(
+        maxWidth: 800,
+        // Leaves some of the board to tap on to close the sheet.
+        maxHeight: MediaQuery.sizeOf(context).height * 0.92,
+      ),
+      builder: (_) =>
+          RoundHistorySheet(match: match, onShowDetails: onShowDetails),
+    );
+  }
+
+  /// Latest first. The last round is still being played until the game ends.
+  List<RoundModel> get _playedRounds {
+    final rounds = match.rounds;
+    if (rounds.isEmpty) return const [];
+    final isLastPlayed =
+        match.endedAt != null && rounds.last.entries.any((e) => e.delta != 0);
+    return rounds
+        .take(isLastPlayed ? rounds.length : rounds.length - 1)
+        .toList()
+        .reversed
+        .toList();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final players = match.players;
-    final historyRounds = match.rounds
-        .where((r) => r.index != match.rounds.last.index)
-        .toList();
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(0, 16, 0, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        'Round history',
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+    final rounds = _playedRounds;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Header(roundCount: rounds.length, onShowDetails: onShowDetails),
+        if (rounds.isEmpty)
+          Padding(
+            padding: EdgeInsets.only(
+              top: 32,
+              bottom: 48 + MediaQuery.paddingOf(context).bottom,
+            ),
+            child: const Text(
+              'No rounds played yet',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 16),
+            ),
+          )
+        else
+          Flexible(
+            child: _RoundTable(players: match.players, rounds: rounds),
+          ),
+      ],
+    );
+  }
+}
+
+class _Header extends StatelessWidget {
+  const _Header({required this.roundCount, required this.onShowDetails});
+
+  final int roundCount;
+  final VoidCallback onShowDetails;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(_sidePadding, 6, 8, 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: Wrap(
+              spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text('Rounds', style: TextStyle(fontSize: 20)),
+                if (roundCount > 0)
+                  Text(
+                    '$roundCount played',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 13,
                     ),
                   ),
-                  TextButton.icon(
-                    onPressed: () {
-                      HapticFeedback.selectionClick();
-                      Navigator.of(context).pop();
-                      onShowDetails();
-                    },
-                    icon: const Icon(Icons.insights_rounded, size: 20),
-                    label: const Text('Details'),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      HapticFeedback.selectionClick();
-                      Navigator.of(context).pop();
-                    },
-                    child: const Text('Close'),
-                  ),
-                ],
+              ],
+            ),
+          ),
+          TextButton.icon(
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              Navigator.of(context).pop();
+              onShowDetails();
+            },
+            icon: const Icon(Icons.insights_rounded, size: 20),
+            label: const Text('Details'),
+          ),
+          IconButton(
+            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+            icon: const Icon(Icons.close_rounded),
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Names stay on top while the rounds scroll. With more players than fit, both
+/// scroll sideways together.
+class _RoundTable extends StatelessWidget {
+  const _RoundTable({required this.players, required this.rounds});
+
+  final List<Player> players;
+  final List<RoundModel> rounds;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(
+          width: math.max(
+            constraints.maxWidth,
+            2 * _sidePadding +
+                _numberWidth +
+                _timeWidth +
+                players.length * _minPlayerWidth,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: _sidePadding),
+                child: _NamesRow(players: players),
               ),
-            ),
-            SizedBox(
-              height: MediaQuery.of(context).size.height - 120,
-              child: historyRounds.isEmpty
-                  ? const Center(
-                      child: Text(
-                        'No round history',
-                        style: TextStyle(fontSize: 16),
-                      ),
-                    )
-                  : ListView.builder(
-                      itemCount: historyRounds.length,
-                      itemBuilder: (context, index) {
-                        final reversedIndex = historyRounds.length - 1 - index;
-                        final round = historyRounds[reversedIndex];
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 80,
-                                child: Text(
-                                  DateFormat('HH:mm').format(round.createdAt.toLocal()),
-                                  style: const TextStyle(fontSize: 16),
-                                ),
-                              ),
-                              Expanded(
-                                child: _roundSummaryWidget(
-                                  context,
-                                  round.index,
-                                  players,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-            ),
-          ],
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: EdgeInsets.fromLTRB(
+                    _sidePadding,
+                    2,
+                    _sidePadding,
+                    12 + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  itemCount: rounds.length,
+                  separatorBuilder: (_, _) =>
+                      const Divider(height: 5, thickness: 1),
+                  itemBuilder: (_, index) =>
+                      _RoundRow(round: rounds[index], players: players),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
+}
 
-  Widget _roundSummaryWidget(
-    BuildContext context,
-    int roundIndex,
-    List<Player> players,
-  ) {
-    final round = match.rounds.firstWhere((r) => r.index == roundIndex);
-    final style = Theme.of(context).textTheme.bodyLarge;
-    final spans = <InlineSpan>[];
-    // Only show players who had a non-zero score change this round.
-    final activePlayers = players
-        .where((p) => round.totalForPlayer(p.id) != 0)
-        .toList();
-    for (var i = 0; i < activePlayers.length; i++) {
-      final p = activePlayers[i];
-      final delta = round.totalForPlayer(p.id);
-      if (i > 0) {
-        spans.add(TextSpan(text: ' • ', style: style));
-      }
-      spans.add(TextSpan(text: '${p.name}: ', style: style));
-      final scoreColor = delta > 0
-          ? Colors.green
-          : delta < 0
-          ? Colors.red
-          : Colors.grey;
-      spans.add(
-        TextSpan(
-          text: delta >= 0 ? '+$delta' : '$delta',
-          style: style?.copyWith(
-            color: scoreColor,
-            fontSize: 20,
-            fontWeight: FontWeight.w600,
+class _NamesRow extends StatelessWidget {
+  const _NamesRow({required this.players});
+
+  final List<Player> players;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(minHeight: 40),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          const SizedBox(width: _numberWidth + _timeWidth),
+          for (final player in players)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: playerChartColor(player.color),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        player.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 14),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RoundRow extends StatelessWidget {
+  const _RoundRow({required this.round, required this.players});
+
+  final RoundModel round;
+  final List<Player> players;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final deltas = [for (final p in players) round.totalForPlayer(p.id)];
+    final best = deltas.fold(0, math.max);
+
+    return Row(
+      children: [
+        SizedBox(
+          width: _numberWidth,
+          child: Text(
+            '${round.index}',
+            textAlign: TextAlign.center,
+            semanticsLabel: 'Round ${round.index}',
+            style: const TextStyle(fontSize: 14),
           ),
         ),
-      );
-    }
-    return Text.rich(TextSpan(children: spans, style: style));
+        SizedBox(
+          width: _timeWidth,
+          child: Text(
+            DateFormat('HH:mm').format(round.createdAt.toLocal()),
+            textAlign: TextAlign.center,
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
+          ),
+        ),
+        for (final (i, delta) in deltas.indexed)
+          Expanded(
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 34),
+              margin: const EdgeInsets.symmetric(horizontal: 3),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: delta > 0 && delta == best ? kTopScoreColor : null,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                formatDelta(delta),
+                // The names are out of reach for a screen reader in the rows.
+                semanticsLabel: '${players[i].name} ${formatDelta(delta)}',
+                style: TextStyle(
+                  fontSize: 17,
+                  color: switch (delta) {
+                    > 0 => const Color(0xFF1B6E33),
+                    < 0 => colors.error,
+                    _ => colors.onSurfaceVariant,
+                  },
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
   }
 }

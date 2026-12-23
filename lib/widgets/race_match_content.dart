@@ -9,11 +9,12 @@ import '../cubit/match_board_cubit.dart';
 import '../models/match.dart';
 import '../models/player.dart';
 import '../models/round.dart';
-import 'add_player_sheet.dart';
+import '../screens/leaderboard_screen.dart';
 import 'lock_button.dart';
 import 'lock_toast.dart';
 import 'new_game_dialog.dart';
-import 'options_sheet.dart';
+import 'options_panel.dart';
+import 'player_dialog.dart';
 import 'race_target_dialog.dart';
 import 'reset_match_dialog.dart';
 
@@ -267,37 +268,32 @@ class _RaceMatchContentState extends State<RaceMatchContent> {
     );
   }
 
-  void _openPlayerSheet(BuildContext context, Player player) {
+  void _openPlayerDialog(BuildContext context, Player player) {
     if (_isLocked) {
       showToast(context, 'Screen locked');
       _triggerLockFlicker();
       return;
     }
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => BlocProvider.value(
-        value: context.read<MatchBoardCubit>(),
-        child: AddPlayerSheet(
-          match: match,
-          player: player,
-          onSave: (edit) =>
-              context.read<MatchBoardCubit>().editMatch(match.id, edit),
-        ),
+    PlayerDialog.show(
+      context,
+      PlayerDialog(
+        match: match,
+        player: player,
+        onSave: (edit) =>
+            context.read<MatchBoardCubit>().editMatch(match.id, edit),
       ),
     );
   }
 
-  void _showOptionsSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => OptionsSheet(
-        isRaceMode: true,
-        onAddPlayer: () {},
+  void _showOptions(BuildContext context) {
+    OptionsPanel.show(
+      context,
+      OptionsPanel(
+        title: 'Race to ${match.raceTarget}',
         onResetMatch: () => _resetMatch(context),
         onNewGame: () => _startNewGame(context),
         onShowHistory: widget.onOpenHistory,
+        onShowLeaderboard: () => LeaderboardScreen.open(context),
       ),
     );
   }
@@ -440,7 +436,7 @@ class _RaceMatchContentState extends State<RaceMatchContent> {
     return GestureDetector(
       onTap: () {
         HapticFeedback.selectionClick();
-        _showOptionsSheet(context);
+        _showOptions(context);
       },
       child: Container(
         width: size,
@@ -525,7 +521,7 @@ class _RaceMatchContentState extends State<RaceMatchContent> {
             ),
             // Player Name at bottom
             GestureDetector(
-              onLongPress: () => _openPlayerSheet(context, player),
+              onLongPress: () => _openPlayerDialog(context, player),
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 16),
                 child: FittedBox(
