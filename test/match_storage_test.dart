@@ -11,8 +11,14 @@ import 'package:score_board/models/round.dart';
 import 'package:score_board/screens/history_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Map<String, dynamic> _game(int i) =>
-    (MatchModel.createDefault().toJson())..['id'] = 'game$i';
+Map<String, dynamic> _game(int i) => _playedGame(i, Duration.zero);
+
+Map<String, dynamic> _emptyGame(int i, {GameMode mode = GameMode.zeroSum}) =>
+    (mode == GameMode.zeroSum
+            ? MatchModel.createDefault()
+            : MatchModel.createRaceDefault())
+        .copyWith(id: 'game$i')
+        .toJson();
 
 /// A game whose last score was [ago].
 Map<String, dynamic> _playedGame(
@@ -209,6 +215,57 @@ void main() {
     expect(_ids(restarted).first, 'game2');
   });
 
+  group('a game without scores', () {
+    Future<void> expectSaved(List<String> ids) async {
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getStringList('match_order'), ids);
+      expect(
+        prefs.getKeys().where((key) => key.startsWith('match_game')),
+        unorderedEquals([
+          for (final id in ids)
+            if (id.startsWith('game')) 'match_$id',
+        ]),
+      );
+    }
+
+    for (final mode in GameMode.values) {
+      test('is dropped for a new game: ${mode.name}', () async {
+        final cubit = await _start(
+          _saved([_game(1), _emptyGame(2, mode: mode)]),
+        );
+        expect(cubit.state.currentMatch!.id, 'game2');
+        await cubit.newMatch();
+        final ids = ['game1', cubit.state.currentMatch!.id];
+        expect(_ids(cubit), ids);
+        await expectSaved(ids);
+      });
+    }
+
+    test('is dropped when another one is opened', () async {
+      final cubit = await _start(_saved([_game(1), _emptyGame(2)]));
+      await cubit.selectMatch(cubit.state.matches.first);
+      expect(_ids(cubit), ['game1']);
+      expect(cubit.state.currentMatch!.id, 'game1');
+      await expectSaved(['game1']);
+    });
+
+    test('stays on the board after a restart', () async {
+      final cubit = await _start(_saved([_game(1), _emptyGame(2)]));
+      await cubit.editMatch('game2', (m) => m.copyWith(tableFee: 100));
+      final match = (await _start()).state.currentMatch!;
+      expect(match.id, 'game2');
+      expect(match.tableFee, 100);
+    });
+
+    test('saved by an older version is cleaned up', () async {
+      final cubit = await _start(
+        _saved([_emptyGame(1), _game(2), _emptyGame(3), _game(4)]),
+      );
+      expect(_ids(cubit), ['game2', 'game4']);
+      await expectSaved(['game2', 'game4']);
+    });
+  });
+
   group('after a restart', () {
     test('the game in play is back on the board', () async {
       final cubit = await _start(_saved([_game(1), _game(2), _game(3)]));
@@ -256,7 +313,7 @@ void main() {
     test('a game without scores goes on', () async {
       final yesterday = DateTime.now().subtract(const Duration(days: 1));
       final cubit = await _start(
-        _saved([_game(1)..['createdAt'] = yesterday.toIso8601String()]),
+        _saved([_emptyGame(1)..['createdAt'] = yesterday.toIso8601String()]),
       );
       expect(cubit.state.currentMatch!.endedAt, isNull);
     });

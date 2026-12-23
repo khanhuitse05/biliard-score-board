@@ -59,21 +59,21 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
       await _saveMatch(match);
       await _saveOrder();
     }
-    matches = await _dropOldest(matches);
-
     // An ended game was probably only opened to look at.
     final currentId = prefs.getString(_currentKey);
     final currentMatch = matches.lastWhere(
       (m) => m.id == currentId && m.endedAt == null,
       orElse: () => matches.last,
     );
+    final kept = _worthKeeping(matches, boardId: currentMatch.id);
     emit(MatchBoardState(
-      matches: matches,
+      matches: kept,
       currentMatch: currentMatch,
       loading: false,
       defaultPlayers: defaultPlayers,
       unreadable: unreadable,
     ));
+    await _deleteDropped(from: matches, kept: kept);
     await endIdleGame();
   }
 
@@ -217,12 +217,29 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
     }
   }
 
-  /// Deletes the oldest games beyond [maxMatchHistory], and returns the rest.
-  Future<List<MatchModel>> _dropOldest(List<MatchModel> matches) async {
-    final extra = matches.length - maxMatchHistory;
-    if (extra <= 0) return matches;
-    await _deleteSaved(matches.take(extra).map((m) => m.id));
-    return matches.sublist(extra);
+  /// The latest [maxMatchHistory] of the [matches] that have scores. A game
+  /// without any is only kept while it is on the board.
+  static List<MatchModel> _worthKeeping(
+    List<MatchModel> matches, {
+    required String boardId,
+  }) {
+    final kept = [
+      for (final match in matches)
+        if (match.hasScores || match.id == boardId) match,
+    ];
+    final extra = kept.length - maxMatchHistory;
+    return extra <= 0 ? kept : kept.sublist(extra);
+  }
+
+  Future<void> _deleteDropped({
+    required List<MatchModel> from,
+    required List<MatchModel> kept,
+  }) {
+    final keptIds = {for (final match in kept) match.id};
+    return _deleteSaved([
+      for (final match in from)
+        if (!keptIds.contains(match.id)) match.id,
+    ]);
   }
 
   /// Deletes the games that cannot be read, for good.
@@ -294,11 +311,8 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
 
   Future<void> _startMatch(MatchModel newMatch) async {
     final current = state.currentMatch;
-    // A race that never started has no result to seal. Đánh Đền always gets
-    // sealed.
-    if (current != null &&
-        current.endedAt == null &&
-        (current.rounds.isNotEmpty || !current.isRaceMode)) {
+    // A game without scores has no result to seal, and is dropped below.
+    if (current != null && current.endedAt == null && current.hasScores) {
       await editMatch(current.id, (match) => match.autoEnded(DateTime.now()));
     }
     // Saved before it is listed, so the list never names a missing game.
@@ -306,8 +320,10 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
     _order.add(newMatch.id);
     await _saveOrder();
     await _saveCurrent(newMatch.id);
-    final matches = await _dropOldest([...state.matches, newMatch]);
-    emit(state.copyWith(matches: matches, currentMatch: newMatch));
+    final matches = [...state.matches, newMatch];
+    final kept = _worthKeeping(matches, boardId: newMatch.id);
+    emit(state.copyWith(matches: kept, currentMatch: newMatch));
+    await _deleteDropped(from: matches, kept: kept);
   }
 
   Future<void> selectMatch(MatchModel match) async {
@@ -316,7 +332,10 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
       (m) => m.id == match.id,
       orElse: () => match,
     );
-    emit(state.copyWith(currentMatch: latest));
+    final matches = state.matches;
+    final kept = _worthKeeping(matches, boardId: latest.id);
+    emit(state.copyWith(matches: kept, currentMatch: latest));
     await _saveCurrent(latest.id);
+    await _deleteDropped(from: matches, kept: kept);
   }
 }

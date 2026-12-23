@@ -58,3 +58,13 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    constraints {
+        // shared_preferences_android pulls in 1.2.0. Google Play flags its
+        // prebuilt libdatastore_shared_counter.so for 16 KB page size devices.
+        // Remove once the plugin itself depends on 1.3.0 or later.
+        implementation("androidx.datastore:datastore:1.3.0")
+        implementation("androidx.datastore:datastore-preferences:1.3.0")
+    }
+}

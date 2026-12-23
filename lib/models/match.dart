@@ -89,6 +89,11 @@ class MatchModel {
         : _stoppedAt ?? round.createdAt;
   }
 
+  /// Whether any round has points. Totals can be 0 in a game that was played,
+  /// and a round whose points were all taken back counts as not played.
+  bool get hasScores =>
+      rounds.any((round) => round.entries.any((e) => e.delta != 0));
+
   static bool _isScored(RoundModel round) =>
       round.changedAt != null || round.entries.any((e) => e.delta != 0);
 

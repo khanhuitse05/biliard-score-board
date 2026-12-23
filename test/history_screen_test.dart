@@ -152,6 +152,39 @@ void main() {
     expect(find.text('Huy'), findsOneWidget);
   });
 
+  testWidgets('games without scores are left out', (tester) async {
+    await open(tester, [
+      _game('even', _noon(1), {'Huy': 1, 'Nam': -1}).copyWith(
+        rounds: [
+          for (final (i, delta) in [1, -1].indexed)
+            RoundModel(
+              index: i + 1,
+              createdAt: _noon(1),
+              entries: [
+                RoundEntry(playerId: 'Huy', delta: delta),
+                RoundEntry(playerId: 'Nam', delta: -delta),
+              ],
+            ),
+        ],
+      ),
+      _game('taken back', _noon(0), {'Minh': 1, 'Linh': -1}).copyWith(
+        rounds: [
+          RoundModel(
+            index: 1,
+            createdAt: _noon(0),
+            changedAt: _noon(0),
+            entries: [RoundEntry(playerId: 'Minh', delta: 0)],
+          ),
+        ],
+      ),
+      _game('board', _noon(0), {'An': 0, 'Khoa': 0}),
+    ]);
+    // Played, although everyone ended up at 0.
+    expect(find.text('Huy'), findsOneWidget);
+    expect(find.text('Minh'), findsNothing);
+    expect(find.text('An'), findsNothing);
+  });
+
   testWidgets('a race shows racks, and opens on the board', (tester) async {
     await open(tester, [
       _game('race', _noon(0), {
@@ -191,7 +224,7 @@ void main() {
 
   testWidgets('many players and long names fit a small screen', (tester) async {
     await open(tester, [
-      _game('empty', _noon(1), {'Huy': 0, 'Nam': 0}),
+      _game('small', _noon(1), {'Huy': 1, 'Nam': -1}),
       _game('big', _noon(0), {
         'A very long name that never ends': 8,
         for (var i = 1; i <= 8; i++) 'Guest $i': -1,
@@ -202,7 +235,7 @@ void main() {
       tester.getTopLeft(find.text('Guest 8')).dy,
       greaterThan(tester.getTopLeft(find.text('Guest 1')).dy),
     );
-    await tester.scrollUntilVisible(find.textContaining('No scores yet'), 100);
+    await tester.scrollUntilVisible(find.text('Huy'), 100);
     expect(tester.takeException(), isNull);
   });
 }

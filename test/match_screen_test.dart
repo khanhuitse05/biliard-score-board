@@ -560,6 +560,30 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('an ended game has its details beside the lock', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    final details = find.byIcon(Icons.insights_rounded);
+    expect(details, findsNothing);
+
+    final id = cubit.state.currentMatch!.id;
+    await cubit.editMatch(id, (m) => m.ended(DateTime.now()));
+    await tester.pump();
+    final gap =
+        tester.getRect(find.byType(LockButton)).left -
+        tester.getRect(details).right;
+    expect(gap, inInclusiveRange(0, 20));
+    await tester.tap(details);
+    await tester.pumpAndSettle();
+    expect(find.byType(MatchDetailsScreen), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await cubit.editMatch(id, (m) => m.resumed(DateTime.now()));
+    await tester.pump();
+    expect(details, findsNothing);
+    await _finishTimers(tester);
+  });
+
   testWidgets('ending a game stops scoring until it is resumed', (
     tester,
   ) async {

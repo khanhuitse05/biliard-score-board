@@ -204,6 +204,21 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       cubit = MatchBoardCubit();
       await cubit.load();
+      // A game without scores would not be kept.
+      await cubit.updateMatch(
+        cubit.state.currentMatch!.copyWith(
+          rounds: [
+            RoundModel(
+              index: 1,
+              createdAt: DateTime.now(),
+              entries: [
+                RoundEntry(playerId: 'p1', delta: 1),
+                RoundEntry(playerId: 'p2', delta: -1),
+              ],
+            ),
+          ],
+        ),
+      );
     });
     tearDown(() => cubit.close());
 

@@ -578,6 +578,7 @@ class _MatchContentState extends State<_MatchContent>
                           children: [
                             _circleIconButton(
                               icon: Icons.more_vert,
+                              label: 'Options',
                               onTap: () => _showOptions(context),
                             ),
                             RoundButton(
@@ -589,13 +590,27 @@ class _MatchContentState extends State<_MatchContent>
                             ),
                           ],
                         ),
-                        LockButton(
-                          isLocked: _isLocked,
-                          isCountingDown: _isCountingDown,
-                          resetTrigger: _countdownResetTrigger,
-                          flickerTrigger: _lockFlickerTrigger,
-                          onTap: _toggleLock,
-                          onCountdownComplete: _onCountdownComplete,
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 8,
+                          children: [
+                            // The result is what matters once a game is over.
+                            if (match.endedAt != null)
+                              _circleIconButton(
+                                icon: Icons.insights_rounded,
+                                label: 'Game details',
+                                onTap: () =>
+                                    MatchDetailsScreen.open(context, match),
+                              ),
+                            LockButton(
+                              isLocked: _isLocked,
+                              isCountingDown: _isCountingDown,
+                              resetTrigger: _countdownResetTrigger,
+                              flickerTrigger: _lockFlickerTrigger,
+                              onTap: _toggleLock,
+                              onCountdownComplete: _onCountdownComplete,
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -658,23 +673,28 @@ class _MatchContentState extends State<_MatchContent>
 
   Widget _circleIconButton({
     required IconData icon,
+    required String label,
     required VoidCallback onTap,
   }) {
     const double size = 40;
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
-      },
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.12),
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
+    return Semantics(
+      button: true,
+      label: label,
+      child: GestureDetector(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.12),
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
+          ),
+          child: Icon(icon, color: Colors.white, size: 22),
         ),
-        child: Icon(icon, color: Colors.white, size: 22),
       ),
     );
   }

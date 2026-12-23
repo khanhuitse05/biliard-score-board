@@ -12,8 +12,8 @@ import '../widgets/lock_toast.dart';
 import 'leaderboard_screen.dart';
 import 'match_details_screen.dart';
 
-/// All saved games by day, latest first. Pops with the game to open on the
-/// board.
+/// All games with scores by day, latest first. Pops with the game to open on
+/// the board.
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
 
@@ -31,7 +31,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final state = context.watch<MatchBoardCubit>().state;
     final matches = [
       for (final match in state.matches)
-        if (_mode == null || match.gameMode == _mode) match,
+        if (match.hasScores && (_mode == null || match.gameMode == _mode))
+          match,
     ]..sort((a, b) => _playedAt(b).compareTo(_playedAt(a)));
     final now = DateTime.now();
 
@@ -197,9 +198,7 @@ class _GameCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final time = DateFormat('HH:mm').format(_playedAt(match));
-    final played = match.lastScoredAt == null
-        ? 'No scores yet'
-        : formatPlayTime(match.duration);
+    final played = formatPlayTime(match.duration);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
