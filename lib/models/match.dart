@@ -243,14 +243,22 @@ class MatchModel {
 
   bool get isRaceMode => gameMode == GameMode.raceToRacks;
 
+  /// Who leads a race with at least [raceTarget] racks. Lowering the target can
+  /// leave both players past it. When they are level, the next rack decides.
   Player? get raceWinner {
     if (!isRaceMode) return null;
+    Player? leader;
+    var best = raceTarget - 1;
     for (final player in players) {
-      if (scoreFor(player.id) >= raceTarget) {
-        return player;
+      final score = scoreFor(player.id);
+      if (score > best) {
+        leader = player;
+        best = score;
+      } else if (score == best) {
+        leader = null;
       }
     }
-    return null;
+    return leader;
   }
 
   static String _nameAt(List<String> names, int index) =>
