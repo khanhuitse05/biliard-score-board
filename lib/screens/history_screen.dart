@@ -9,6 +9,7 @@ import '../models/match.dart';
 import '../models/player.dart';
 import '../utils/format.dart';
 import '../widgets/lock_toast.dart';
+import '../widgets/swipe_actions.dart';
 import 'leaderboard_screen.dart';
 import 'match_details_screen.dart';
 
@@ -24,6 +25,34 @@ class HistoryScreen extends StatefulWidget {
 class _HistoryScreenState extends State<HistoryScreen> {
   /// Null shows the games of every mode.
   GameMode? _mode;
+
+  /// The game whose delete button is showing. Only one is open at a time.
+  String? _openId;
+
+  void _setOpen(String? id) {
+    if (_openId != id) setState(() => _openId = id);
+  }
+
+  void _delete(MatchModel match) {
+    HapticFeedback.mediumImpact();
+    _setOpen(null);
+    final cubit = context.read<MatchBoardCubit>();
+    final deleted = cubit.deleteMatch(match.id);
+    if (deleted == null) return;
+
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('Game deleted'),
+          persist: false,
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () => cubit.restoreMatch(deleted),
+          ),
+        ),
+      );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -49,7 +78,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
       selected: {_mode},
       onSelectionChanged: (selected) {
         HapticFeedback.selectionClick();
-        setState(() => _mode = selected.single);
+        setState(() {
+          _mode = selected.single;
+          _openId = null;
+        });
       },
     );
     // Narrow windows and large text leave no room beside the title.
@@ -116,8 +148,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
               children: [
                 if (startsDay) _DayHeader(day: day, now: now),
                 _GameCard(
+                  key: ValueKey(match.id),
                   match: match,
                   isOnBoard: match.id == state.currentMatch?.id,
+                  isOpen: match.id == _openId,
+                  onOpenChanged: (open) {
+                    if (open) {
+                      _setOpen(match.id);
+                    } else if (_openId == match.id) {
+                      _setOpen(null);
+                    }
+                  },
+                  onDelete: () => _delete(match),
                 ),
               ],
             );
@@ -187,12 +229,27 @@ class _DayHeader extends StatelessWidget {
   }
 }
 
-/// One game with everyone's score. Opens it on the board when tapped.
+/// One game with everyone's score. Opens it on the board when tapped. Swiping it
+/// left, or holding it, shows the delete button.
 class _GameCard extends StatelessWidget {
-  const _GameCard({required this.match, required this.isOnBoard});
+  const _GameCard({
+    super.key,
+    required this.match,
+    required this.isOnBoard,
+    required this.isOpen,
+    required this.onOpenChanged,
+    required this.onDelete,
+  });
+
+  static const _radius = BorderRadius.all(Radius.circular(12));
 
   final MatchModel match;
   final bool isOnBoard;
+
+  /// Whether the delete button is showing.
+  final bool isOpen;
+  final ValueChanged<bool> onOpenChanged;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -202,76 +259,97 @@ class _GameCard extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: colors.surfaceContainerLowest,
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(
-            color: isOnBoard ? colors.primary : colors.outlineVariant,
+      child: SwipeActions(
+        isOpen: isOpen,
+        onOpenChanged: onOpenChanged,
+        borderRadius: _radius,
+        actions: [
+          SwipeAction(
+            icon: Icons.delete_outline_rounded,
+            label: 'Delete',
+            semanticsLabel: 'Delete game',
+            background: colors.error,
+            foreground: colors.onError,
+            onTap: onDelete,
           ),
-        ),
-        child: InkWell(
-          onTap: () {
-            HapticFeedback.selectionClick();
-            Navigator.of(context).pop(match);
-          },
-          child: Padding(
-            padding: const EdgeInsets.only(left: 12, bottom: 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Reaches the edge, so that the icon in its button lines up
-                // with the scores.
-                Row(
-                  children: [
-                    Expanded(
-                      child: Wrap(
-                        spacing: 12,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            match.isRaceMode
-                                ? 'Race to ${match.raceTarget}'
-                                : match.gameMode.displayName,
-                            style: const TextStyle(fontSize: 15),
-                          ),
-                          Text(
-                            '$time · $played',
-                            style: TextStyle(
-                              color: colors.onSurfaceVariant,
-                              fontSize: 13,
+        ],
+        child: Material(
+          color: colors.surfaceContainerLowest,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: _radius,
+            side: BorderSide(
+              color: isOnBoard ? colors.primary : colors.outlineVariant,
+            ),
+          ),
+          child: InkWell(
+            onTap: isOpen
+                ? () => onOpenChanged(false)
+                : () {
+                    HapticFeedback.selectionClick();
+                    Navigator.of(context).pop(match);
+                  },
+            onLongPress: () {
+              HapticFeedback.mediumImpact();
+              onOpenChanged(!isOpen);
+            },
+            child: Padding(
+              padding: const EdgeInsets.only(left: 12, bottom: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Reaches the edge, so that the icon in its button lines up
+                  // with the scores.
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Wrap(
+                          spacing: 12,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              match.isRaceMode
+                                  ? 'Race to ${match.raceTarget}'
+                                  : match.gameMode.displayName,
+                              style: const TextStyle(fontSize: 15),
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (isOnBoard) const _OnBoardBadge(),
-                    if (match.isRaceMode)
-                      SizedBox.square(
-                        dimension: 48,
-                        child: Icon(
-                          Icons.chevron_right_rounded,
-                          color: colors.onSurfaceVariant,
+                            Text(
+                              '$time · $played',
+                              style: TextStyle(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
                         ),
-                      )
-                    else
-                      IconButton(
-                        tooltip: 'Game details',
-                        color: colors.primary,
-                        icon: const Icon(Icons.insights_rounded),
-                        onPressed: () {
-                          HapticFeedback.selectionClick();
-                          MatchDetailsScreen.open(context, match);
-                        },
                       ),
-                  ],
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: _Scores(match: match),
-                ),
-              ],
+                      if (isOnBoard) const _OnBoardBadge(),
+                      if (match.isRaceMode)
+                        SizedBox.square(
+                          dimension: 48,
+                          child: Icon(
+                            Icons.chevron_right_rounded,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        )
+                      else
+                        IconButton(
+                          tooltip: 'Game details',
+                          color: colors.primary,
+                          icon: const Icon(Icons.insights_rounded),
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            MatchDetailsScreen.open(context, match);
+                          },
+                        ),
+                    ],
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: _Scores(match: match),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

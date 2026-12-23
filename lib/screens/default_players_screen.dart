@@ -1,13 +1,13 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../cubit/match_board_cubit.dart';
 import '../models/color.dart';
 import '../models/default_player.dart';
+import '../widgets/swipe_actions.dart';
 
 /// Edits the names offered when adding a player, and picks who joins every new
 /// game.
@@ -227,7 +227,7 @@ class _GroupHeading extends StatelessWidget {
 
 /// A name with its seat in new games. Swiping it left, or holding it, shows
 /// the edit and delete buttons.
-class _NameRow extends StatefulWidget {
+class _NameRow extends StatelessWidget {
   const _NameRow({
     super.key,
     required this.player,
@@ -250,119 +250,50 @@ class _NameRow extends StatefulWidget {
   final VoidCallback onDelete;
 
   @override
-  State<_NameRow> createState() => _NameRowState();
-}
-
-class _NameRowState extends State<_NameRow>
-    with SingleTickerProviderStateMixin {
-  static const _actionWidth = 96.0;
-  static const _actionsWidth = _actionWidth * 2;
-
-  /// How far the actions have slid in, from 0 to 1.
-  late final _reveal = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 180),
-    value: widget.isOpen ? 1 : 0,
-  );
-
-  @override
-  void didUpdateWidget(covariant _NameRow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isOpen != oldWidget.isOpen) _settle(widget.isOpen);
-  }
-
-  @override
-  void dispose() {
-    _reveal.dispose();
-    super.dispose();
-  }
-
-  void _settle(bool open) =>
-      _reveal.animateTo(open ? 1 : 0, curve: Curves.easeOutCubic);
-
-  void _onDragEnd(DragEndDetails details) {
-    final velocity = details.primaryVelocity ?? 0;
-    final open = velocity.abs() > 300 ? velocity < 0 : _reveal.value > 0.5;
-    _settle(open);
-    widget.onOpenChanged(open);
-  }
-
-  @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final player = widget.player;
-    return Semantics(
-      customSemanticsActions: {
-        CustomSemanticsAction(label: 'Edit ${player.name}'): widget.onEdit,
-        CustomSemanticsAction(label: 'Delete ${player.name}'): widget.onDelete,
-      },
-      child: GestureDetector(
-        onHorizontalDragUpdate: (details) =>
-            _reveal.value -= details.primaryDelta! / _actionsWidth,
-        onHorizontalDragEnd: _onDragEnd,
-        onHorizontalDragCancel: () => _settle(widget.isOpen),
-        child: AnimatedBuilder(
-          animation: _reveal,
-          builder: (context, row) => ClipRect(
-            child: Stack(
-              children: [
-                row!,
-                // Slides over the end of the row, so the name stays in view.
-                if (_reveal.value > 0)
-                  Positioned(
-                    top: 0,
-                    bottom: 0,
-                    right: (_reveal.value - 1) * _actionsWidth,
-                    width: _actionsWidth,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _RowAction(
-                          icon: Icons.edit_rounded,
-                          label: 'Edit',
-                          background: colors.primary,
-                          foreground: colors.onPrimary,
-                          onTap: widget.onEdit,
-                        ),
-                        _RowAction(
-                          icon: Icons.delete_outline_rounded,
-                          label: 'Delete',
-                          background: colors.error,
-                          foreground: colors.onError,
-                          onTap: widget.onDelete,
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          child: _buildRow(context),
+    return SwipeActions(
+      isOpen: isOpen,
+      onOpenChanged: onOpenChanged,
+      actions: [
+        SwipeAction(
+          icon: Icons.edit_rounded,
+          label: 'Edit',
+          semanticsLabel: 'Edit ${player.name}',
+          background: colors.primary,
+          foreground: colors.onPrimary,
+          onTap: onEdit,
         ),
-      ),
+        SwipeAction(
+          icon: Icons.delete_outline_rounded,
+          label: 'Delete',
+          semanticsLabel: 'Delete ${player.name}',
+          background: colors.error,
+          foreground: colors.onError,
+          onTap: onDelete,
+        ),
+      ],
+      child: _buildRow(context),
     );
   }
 
   Widget _buildRow(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final player = widget.player;
     return Material(
       color: colors.surface,
       shape: Border(bottom: BorderSide(color: colors.outlineVariant)),
       child: InkWell(
-        onTap: widget.isOpen
-            ? () => widget.onOpenChanged(false)
-            : widget.onToggle,
+        onTap: isOpen ? () => onOpenChanged(false) : onToggle,
         onLongPress: () {
           HapticFeedback.mediumImpact();
-          widget.onOpenChanged(!widget.isOpen);
+          onOpenChanged(!isOpen);
         },
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 50),
           child: Row(
             children: [
               ReorderableDragStartListener(
-                index: widget.index,
+                index: index,
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: Icon(
@@ -371,7 +302,7 @@ class _NameRowState extends State<_NameRow>
                   ),
                 ),
               ),
-              _SeatBadge(seat: player.inNewGame ? widget.index : null),
+              _SeatBadge(seat: player.inNewGame ? index : null),
               const SizedBox(width: 14),
               Expanded(
                 child: Row(
@@ -386,7 +317,7 @@ class _NameRowState extends State<_NameRow>
                       ),
                     ),
                     // A race is between the first two.
-                    if (player.inNewGame && widget.index < 2) const _RaceTag(),
+                    if (player.inNewGame && index < 2) const _RaceTag(),
                   ],
                 ),
               ),
@@ -395,7 +326,7 @@ class _NameRowState extends State<_NameRow>
                 label: '${player.name} joins new games',
                 child: Switch(
                   value: player.inNewGame,
-                  onChanged: (_) => widget.onToggle(),
+                  onChanged: (_) => onToggle(),
                 ),
               ),
               const SizedBox(width: 8),
@@ -464,52 +395,6 @@ class _RaceTag extends StatelessWidget {
           Icon(Icons.flag_rounded, color: _foreground, size: 14),
           Text('Race', style: TextStyle(color: _foreground, fontSize: 12)),
         ],
-      ),
-    );
-  }
-}
-
-class _RowAction extends StatelessWidget {
-  const _RowAction({
-    required this.icon,
-    required this.label,
-    required this.background,
-    required this.foreground,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final Color background;
-  final Color foreground;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: Semantics(
-        button: true,
-        child: Material(
-          color: background,
-          child: InkWell(
-            onTap: onTap,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              spacing: 6,
-              children: [
-                Icon(icon, color: foreground, size: 18),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: foreground, fontSize: 14),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }

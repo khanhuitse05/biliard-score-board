@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,6 +21,10 @@ const _oldGamesKey = 'matches';
 const _oldDamagedKey = 'matches_damaged';
 
 const int maxMatchHistory = 100;
+
+/// What it takes to undo deleting a game: where it was in the list, and the
+/// new game that took its place if it was on the board.
+typedef DeletedGame = ({MatchModel match, int index, String? replacementId});
 
 class MatchBoardCubit extends Cubit<MatchBoardState> {
   MatchBoardCubit() : super(const MatchBoardState(matches: []));
@@ -336,6 +341,75 @@ class MatchBoardCubit extends Cubit<MatchBoardState> {
     final kept = _worthKeeping(matches, boardId: latest.id);
     emit(state.copyWith(matches: kept, currentMatch: latest));
     await _saveCurrent(latest.id);
+    await _deleteDropped(from: matches, kept: kept);
+  }
+
+  /// Deletes the game with [id]. When it is on the board, a new game of the
+  /// same kind takes its place. Returns null when there is no such game.
+  DeletedGame? deleteMatch(String id) {
+    final index = state.matches.indexWhere((m) => m.id == id);
+    if (index < 0) return null;
+    final match = state.matches[index];
+    MatchModel? replacement;
+    if (state.currentMatch?.id == id) {
+      final names = _newGameNames(state.defaultPlayers);
+      replacement = match.isRaceMode
+          ? MatchModel.createRaceDefault(
+              names: names,
+              raceTarget: match.raceTarget,
+            )
+          : MatchModel.createDefault(
+              names: names,
+              pointValue: match.pointValue,
+            );
+    }
+    emit(
+      state.copyWith(
+        matches: [
+          for (final m in state.matches)
+            if (m.id != id) m,
+          ?replacement,
+        ],
+        currentMatch: replacement,
+      ),
+    );
+    _saveDeletion(id, replacement);
+    return (match: match, index: index, replacementId: replacement?.id);
+  }
+
+  Future<void> _saveDeletion(String id, MatchModel? replacement) async {
+    if (replacement != null) {
+      _order.add(replacement.id);
+      await _saveMatch(replacement);
+      await _saveCurrent(replacement.id);
+    }
+    await _deleteSaved([id]);
+  }
+
+  /// Puts a [deleted] game back in its place. It also returns to the board,
+  /// unless something else has been played or opened there since.
+  Future<void> restoreMatch(DeletedGame deleted) async {
+    final match = deleted.match;
+    final current = state.currentMatch;
+    if (current == null || state.matches.any((m) => m.id == match.id)) return;
+    final board = current.id == deleted.replacementId && !current.hasScores
+        ? match
+        : current;
+
+    final matches = [...state.matches];
+    final index = math.min(deleted.index, matches.length);
+    final next = index < matches.length
+        ? _order.indexOf(matches[index].id)
+        : -1;
+    matches.insert(index, match);
+    _order.insert(next < 0 ? _order.length : next, match.id);
+
+    final kept = _worthKeeping(matches, boardId: board.id);
+    emit(state.copyWith(matches: kept, currentMatch: board));
+    // Saved before it is listed, so the list never names a missing game.
+    await _saveMatch(match);
+    await _saveOrder();
+    await _saveCurrent(board.id);
     await _deleteDropped(from: matches, kept: kept);
   }
 }
