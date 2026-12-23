@@ -109,6 +109,35 @@ void main() {
       return cubit;
     }
 
+    Future<void> swipe(WidgetTester tester, String name) async {
+      await tester.drag(find.text(name), const Offset(-200, 0));
+      await tester.pumpAndSettle();
+    }
+
+    // In small steps, like a finger: the list follows each row it passes.
+    Future<void> dragHandle(WidgetTester tester, String name, double dy) async {
+      final handle = find.descendant(
+        of: find.ancestor(
+          of: find.text(name),
+          matching: find.byType(InkWell),
+        ),
+        matching: find.byIcon(Icons.drag_indicator_rounded),
+      );
+      final drag = await tester.startGesture(tester.getCenter(handle));
+      await tester.pump(const Duration(milliseconds: 100));
+      for (var i = 0; i < 12; i++) {
+        await drag.moveBy(Offset(0, dy / 12));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await drag.up();
+      await tester.pumpAndSettle();
+    }
+
+    List<String> joining(MatchBoardCubit cubit) => [
+      for (final p in cubit.state.defaultPlayers)
+        if (p.inNewGame) p.name,
+    ];
+
     testWidgets('adds a name, which the dialog then offers', (tester) async {
       final cubit = await open(tester);
       await tester.tap(find.text('Add name'));
@@ -130,7 +159,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
-      expect(_names(cubit), ['Bino', 'Damy', 'James', 'Tèo']);
+      expect(_names(cubit), ['Bino', 'James', 'Damy', 'Tèo']);
 
       await tester.pageBack();
       await tester.pumpAndSettle();
@@ -143,58 +172,103 @@ void main() {
 
     testWidgets('renames, and keeps the tick', (tester) async {
       final cubit = await open(tester);
-      await tester.tap(find.byTooltip('Edit Bino'));
+      await swipe(tester, 'Bino');
+      await tester.tap(find.text('Edit'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'Bin');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
-      expect(_names(cubit), ['Bin', 'Damy', 'James']);
+      expect(_names(cubit), ['Bin', 'James', 'Damy']);
       expect(cubit.state.defaultPlayers.first.inNewGame, isTrue);
     });
 
     testWidgets('deletes, and can undo', (tester) async {
       final cubit = await open(tester);
-      await tester.tap(find.byTooltip('Delete Damy'));
+      await swipe(tester, 'Damy');
+      await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
       expect(_names(cubit), ['Bino', 'James']);
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
-      expect(_names(cubit), ['Bino', 'Damy', 'James']);
+      expect(_names(cubit), ['Bino', 'James', 'Damy']);
     });
 
-    testWidgets('ticks who joins new games', (tester) async {
+    testWidgets('shows the actions of one row at a time', (tester) async {
       final cubit = await open(tester);
-      await tester.tap(find.byType(Checkbox).at(1));
+      expect(find.text('Delete'), findsNothing);
+      await swipe(tester, 'Bino');
+      await tester.longPress(find.text('Damy'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(Checkbox).at(0));
+      expect(find.text('Delete'), findsOneWidget);
+
+      // Closes the row instead of switching the player.
+      await tester.tap(find.text('Damy'));
       await tester.pumpAndSettle();
-      expect(cubit.state.defaultPlayers.map((p) => p.inNewGame), [
-        false,
-        true,
-        true,
-      ]);
+      expect(find.text('Delete'), findsNothing);
+      expect(joining(cubit), ['Bino', 'James']);
+    });
+
+    testWidgets('lists who joins first, with their seats', (tester) async {
+      await open(tester);
+      final tops = [
+        for (final text in [
+          'Joins new games',
+          'Bino',
+          'James',
+          'Everyone else',
+          'Damy',
+        ])
+          tester.getTopLeft(find.text(text)).dy,
+      ];
+      expect(tops, [...tops]..sort());
+      expect(find.text('1'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
+      expect(find.text('3'), findsNothing);
+      expect(find.text('Race'), findsNWidgets(2));
+    });
+
+    testWidgets('switches who joins new games', (tester) async {
+      final cubit = await open(tester);
+      Future<void> toggle(int index) async {
+        await tester.tap(find.byType(Switch).at(index));
+        await tester.pumpAndSettle();
+      }
+
+      // Joins last, and leaves to the top of the others.
+      await toggle(2);
+      expect(joining(cubit), ['Bino', 'James', 'Damy']);
+      expect(find.text('Everyone else'), findsNothing);
+      await toggle(0);
+      expect(joining(cubit), ['James', 'Damy']);
+      expect(_names(cubit), ['James', 'Damy', 'Bino']);
+
+      await toggle(0);
+      await toggle(0);
+      expect(joining(cubit), isEmpty);
+      expect(find.text('Switch on who joins every new game'), findsOneWidget);
     });
 
     testWidgets('reorders by dragging the handle', (tester) async {
       final cubit = await open(tester);
-      // In small steps, like a finger: the list follows each row it passes.
-      Future<void> dragHandle(int index, double dy) async {
-        final handle = find.byIcon(Icons.drag_handle_rounded).at(index);
-        final drag = await tester.startGesture(tester.getCenter(handle));
-        await tester.pump(const Duration(milliseconds: 100));
-        for (var i = 0; i < 12; i++) {
-          await drag.moveBy(Offset(0, dy / 12));
-          await tester.pump(const Duration(milliseconds: 50));
-        }
-        await drag.up();
-        await tester.pumpAndSettle();
-      }
+      await dragHandle(tester, 'Bino', 60);
+      expect(_names(cubit), ['James', 'Bino', 'Damy']);
+      expect(joining(cubit), ['James', 'Bino']);
+    });
 
-      final row = tester.getSize(find.byType(ListTile).first).height;
-      await dragHandle(0, row * 2);
-      expect(_names(cubit), ['Damy', 'James', 'Bino']);
-      await dragHandle(1, -row);
-      expect(_names(cubit), ['James', 'Damy', 'Bino']);
+    testWidgets('dragging to the other group changes who joins', (
+      tester,
+    ) async {
+      final cubit = await open(tester);
+      await dragHandle(tester, 'Damy', -180);
+      expect(joining(cubit), ['Damy', 'Bino', 'James']);
+      await dragHandle(tester, 'James', -60);
+      expect(joining(cubit), ['Damy', 'James', 'Bino']);
+
+      await tester.tap(find.byType(Switch).last);
+      await tester.pumpAndSettle();
+      await dragHandle(tester, 'James', 120);
+      expect(joining(cubit), ['Damy']);
+      expect(_names(cubit).first, 'Damy');
     });
   });
 }
