@@ -66,4 +66,16 @@ class MatchAnalytics {
   final DateTime end;
   final List<RoundPoint> points;
   final List<Player> players;
+
+  /// How many rounds had been played at [time], from 0 at [start] up to the
+  /// number of [points]. Within a round it grows evenly with the time.
+  double roundsPlayedAt(DateTime time) {
+    final done = points.lastIndexWhere((p) => !p.time.isAfter(time)) + 1;
+    if (done == points.length) return done.toDouble();
+    final from = done == 0 ? start : points[done - 1].time;
+    final length = points[done].time.difference(from).inMilliseconds;
+    if (length <= 0) return done.toDouble();
+    final played = time.difference(from).inMilliseconds / length;
+    return done + played.clamp(0.0, 1.0);
+  }
 }

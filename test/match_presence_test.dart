@@ -325,5 +325,29 @@ void main() {
       expect(analytics.points.map((p) => p.time), [_at(10), _at(20), _at(30)]);
       expect(analytics.points.map((p) => p.scores['a']), [5, 6, -3]);
     });
+
+    test('every round counts the same however long it took', () {
+      final analytics = MatchAnalytics.of(
+        _match(
+          [
+            _player('a', [(0, null)]),
+            _player('b', [(0, null)]),
+          ],
+          rounds: [
+            _round(1, 10, {'a': 1, 'b': -1}),
+            _round(2, 12, {'a': 1, 'b': -1}),
+            _round(3, 52, {'a': 1, 'b': -1}),
+            _round(4, 60, {}),
+          ],
+        ),
+      );
+      expect(
+        // Before the start, at each round's end, halfway round 2, and after.
+        [0, 10, 12, 32, 52, 60, 90].map(
+          (m) => analytics.roundsPlayedAt(_at(m)),
+        ),
+        [0, 0, 1, 1.5, 2, 3, 3],
+      );
+    });
   });
 }

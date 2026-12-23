@@ -10,14 +10,15 @@ import '../models/player.dart';
 import '../utils/format.dart';
 
 const _axisWidth = 38.0;
-const _timeAxisHeight = 22.0;
+const _roundAxisHeight = 22.0;
 const _topPadding = 10.0;
 const _labelHeight = 17.0;
 
 /// Line chart of every player's score over time.
 ///
-/// Scores only move when a round ends, so lines are drawn as steps. A dashed
-/// line means the player was checked out. Tap or drag to read one round.
+/// Every round is equally wide, however long it took. Scores only move when a
+/// round ends, so lines are drawn as steps. A dashed line means the player was
+/// checked out. Tap or drag to read one round.
 class ScoreChart extends StatefulWidget {
   const ScoreChart({
     super.key,
@@ -48,7 +49,7 @@ class _ScoreChartState extends State<ScoreChart> {
         );
         final points = widget.analytics.points;
         final selected = _selected != null && _selected! < points.length
-            ? points[_selected!]
+            ? _selected
             : null;
 
         return MouseRegion(
@@ -95,7 +96,7 @@ class _ScoreChartState extends State<ScoreChart> {
     var nearest = 0;
     var distance = double.infinity;
     for (var i = 0; i < points.length; i++) {
-      final d = (layout.x(points[i].time) - position.dx).abs();
+      final d = (layout.roundX(i) - position.dx).abs();
       if (d < distance) {
         distance = d;
         nearest = i;
@@ -104,8 +105,9 @@ class _ScoreChartState extends State<ScoreChart> {
     if (nearest != _selected) setState(() => _selected = nearest);
   }
 
-  Widget _buildTooltip(_ChartLayout layout, RoundPoint point) {
-    final x = layout.x(point.time);
+  Widget _buildTooltip(_ChartLayout layout, int index) {
+    final point = widget.analytics.points[index];
+    final x = layout.roundX(index);
     final onLeft = x > layout.plot.center.dx;
     final colors = Theme.of(context).colorScheme;
     final players = [...widget.analytics.players]
@@ -176,7 +178,7 @@ class _ChartLayout {
          _axisWidth,
          _topPadding,
          math.max(_axisWidth + 1, size.width - labelWidth),
-         size.height - _timeAxisHeight,
+         size.height - _roundAxisHeight,
        ) {
     var low = 0, high = 0;
     for (final point in analytics.points) {
@@ -207,36 +209,23 @@ class _ChartLayout {
     }
   }
 
-  double x(DateTime time) {
-    final span = analytics.end.difference(analytics.start).inMilliseconds;
-    if (span <= 0) return plot.left;
-    final t = time.difference(analytics.start).inMilliseconds / span;
-    return plot.left + t.clamp(0.0, 1.0) * plot.width;
-  }
+  double x(DateTime time) => _x(analytics.roundsPlayedAt(time));
+
+  /// Where the round of the point at [index] ended.
+  double roundX(int index) => _x(index + 1);
+
+  double _x(num rounds) =>
+      plot.left + rounds / math.max(1, analytics.points.length) * plot.width;
 
   double y(int score) =>
       plot.bottom - (score - minScore) / (maxScore - minScore) * plot.height;
 
-  /// Round clock times, at most one per 80 pixels.
-  List<DateTime> get timeTicks {
-    const steps = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440];
-    final minutes = analytics.end.difference(analytics.start).inSeconds / 60;
-    final maxTicks = math.max(1, plot.width ~/ 80);
-    final step = steps.firstWhere(
-      (s) => minutes / s <= maxTicks,
-      orElse: () => (minutes / maxTicks / 1440).ceil() * 1440,
-    );
-    final start = analytics.start.toLocal();
-    final midnight = DateTime(start.year, start.month, start.day);
-    final first = (start.difference(midnight).inSeconds / 60 / step).ceil();
-    return [
-      for (
-        var t = midnight.add(Duration(minutes: first * step));
-        !t.isAfter(analytics.end);
-        t = t.add(Duration(minutes: step))
-      )
-        t,
-    ];
+  /// Positions in the points of the rounds to label, about 28 pixels apart or
+  /// more.
+  List<int> get roundTicks {
+    final count = analytics.points.length;
+    final step = _niceStep(count * 28 / plot.width);
+    return [for (var i = step - 1; i < count; i += step) i];
   }
 }
 
@@ -250,7 +239,7 @@ class _ScoreChartPainter extends CustomPainter {
 
   final _ChartLayout layout;
   final ColorScheme colors;
-  final RoundPoint? selected;
+  final int? selected;
   final String? fontFamily;
 
   MatchAnalytics get _analytics => layout.analytics;
@@ -291,12 +280,16 @@ class _ScoreChartPainter extends CustomPainter {
       );
     }
 
-    final format = DateFormat('HH:mm');
-    for (final tick in layout.timeTicks) {
-      final label = _text(format.format(tick), colors.onSurfaceVariant, 11);
+    _text('Round', colors.onSurfaceVariant, 11).paint(
+      canvas,
+      Offset(0, plot.bottom + 7),
+    );
+    for (final i in layout.roundTicks) {
+      final round = _analytics.points[i].roundIndex;
+      final label = _text('$round', colors.onSurfaceVariant, 11);
       label.paint(
         canvas,
-        Offset(layout.x(tick) - label.width / 2, plot.bottom + 7),
+        Offset(layout.roundX(i) - label.width / 2, plot.bottom + 7),
       );
     }
   }
@@ -314,10 +307,10 @@ class _ScoreChartPainter extends CustomPainter {
   Path _stepPath(String playerId, DateTime from, DateTime to) {
     final path = Path()
       ..moveTo(layout.x(from), layout.y(_scoreAt(playerId, from)));
-    for (final point in _analytics.points) {
+    for (final (i, point) in _analytics.points.indexed) {
       if (!point.time.isAfter(from)) continue;
       if (point.time.isAfter(to)) break;
-      final x = layout.x(point.time);
+      final x = layout.roundX(i);
       // Horizontal to the round, then vertical to its new score.
       path
         ..lineTo(x, layout.y(point.scores[playerId]! - point.deltas[playerId]!))
@@ -385,9 +378,10 @@ class _ScoreChartPainter extends CustomPainter {
   }
 
   void _paintSelection(Canvas canvas) {
-    final point = selected;
-    if (point == null) return;
-    final x = layout.x(point.time);
+    final index = selected;
+    if (index == null) return;
+    final point = _analytics.points[index];
+    final x = layout.roundX(index);
     canvas.drawLine(
       Offset(x, layout.plot.top),
       Offset(x, layout.plot.bottom),
