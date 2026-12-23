@@ -9,6 +9,7 @@ import '../models/match.dart';
 import '../models/player.dart';
 import '../models/round.dart';
 import '../utils/format.dart';
+import 'edit_round_dialog.dart';
 
 const _numberWidth = 40.0;
 const _timeWidth = 60.0;
@@ -18,20 +19,26 @@ const _minPlayerWidth = 76.0;
 const _sidePadding = 20.0;
 
 /// The points of every played round, latest first, with a column per player.
-class RoundHistorySheet extends StatelessWidget {
+class RoundHistorySheet extends StatefulWidget {
   const RoundHistorySheet({
     super.key,
     required this.match,
     required this.onShowDetails,
+    this.onEdit,
   });
 
   final MatchModel match;
   final VoidCallback onShowDetails;
 
+  /// Applies a corrected round to the latest version of the match. Null makes
+  /// the rounds read-only.
+  final void Function(MatchModel Function(MatchModel match) edit)? onEdit;
+
   static Future<void> show(
     BuildContext context, {
     required MatchModel match,
     required VoidCallback onShowDetails,
+    void Function(MatchModel Function(MatchModel match) edit)? onEdit,
   }) {
     return showModalBottomSheet<void>(
       context: context,
@@ -42,9 +49,33 @@ class RoundHistorySheet extends StatelessWidget {
         // Leaves some of the board to tap on to close the sheet.
         maxHeight: MediaQuery.sizeOf(context).height * 0.92,
       ),
-      builder: (_) =>
-          RoundHistorySheet(match: match, onShowDetails: onShowDetails),
+      builder: (_) => RoundHistorySheet(
+        match: match,
+        onShowDetails: onShowDetails,
+        onEdit: onEdit,
+      ),
     );
+  }
+
+  @override
+  State<RoundHistorySheet> createState() => _RoundHistorySheetState();
+}
+
+class _RoundHistorySheetState extends State<RoundHistorySheet> {
+  late MatchModel match = widget.match;
+
+  Future<void> _editRound(RoundModel round) async {
+    HapticFeedback.selectionClick();
+    final scores = await EditRoundDialog.show(
+      context,
+      round: round,
+      players: match.players,
+    );
+    if (scores == null || !mounted) return;
+    MatchModel edit(MatchModel match) =>
+        match.withRoundScores(round.index, scores);
+    widget.onEdit!(edit);
+    setState(() => match = edit(match));
   }
 
   /// Latest first. The last round is still being played until the game ends.
@@ -67,7 +98,11 @@ class RoundHistorySheet extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Header(roundCount: rounds.length, onShowDetails: onShowDetails),
+        _Header(
+          roundCount: rounds.length,
+          canEdit: widget.onEdit != null,
+          onShowDetails: widget.onShowDetails,
+        ),
         if (rounds.isEmpty)
           Padding(
             padding: EdgeInsets.only(
@@ -82,7 +117,11 @@ class RoundHistorySheet extends StatelessWidget {
           )
         else
           Flexible(
-            child: _RoundTable(players: match.players, rounds: rounds),
+            child: _RoundTable(
+              players: match.players,
+              rounds: rounds,
+              onEditRound: widget.onEdit == null ? null : _editRound,
+            ),
           ),
       ],
     );
@@ -90,9 +129,14 @@ class RoundHistorySheet extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.roundCount, required this.onShowDetails});
+  const _Header({
+    required this.roundCount,
+    required this.canEdit,
+    required this.onShowDetails,
+  });
 
   final int roundCount;
+  final bool canEdit;
   final VoidCallback onShowDetails;
 
   @override
@@ -110,6 +154,14 @@ class _Header extends StatelessWidget {
                 if (roundCount > 0)
                   Text(
                     '$roundCount played',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 13,
+                    ),
+                  ),
+                if (roundCount > 0 && canEdit)
+                  Text(
+                    'Tap a round to correct it',
                     style: TextStyle(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                       fontSize: 13,
@@ -141,10 +193,15 @@ class _Header extends StatelessWidget {
 /// Names stay on top while the rounds scroll. With more players than fit, both
 /// scroll sideways together.
 class _RoundTable extends StatelessWidget {
-  const _RoundTable({required this.players, required this.rounds});
+  const _RoundTable({
+    required this.players,
+    required this.rounds,
+    required this.onEditRound,
+  });
 
   final List<Player> players;
   final List<RoundModel> rounds;
+  final ValueChanged<RoundModel>? onEditRound;
 
   @override
   Widget build(BuildContext context) {
@@ -178,8 +235,16 @@ class _RoundTable extends StatelessWidget {
                   itemCount: rounds.length,
                   separatorBuilder: (_, _) =>
                       const Divider(height: 5, thickness: 1),
-                  itemBuilder: (_, index) =>
-                      _RoundRow(round: rounds[index], players: players),
+                  itemBuilder: (_, index) {
+                    final onEditRound = this.onEditRound;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: onEditRound == null
+                          ? null
+                          : () => onEditRound(rounds[index]),
+                      child: _RoundRow(round: rounds[index], players: players),
+                    );
+                  },
                 ),
               ),
             ],

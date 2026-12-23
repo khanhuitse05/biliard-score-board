@@ -397,6 +397,11 @@ class _MatchContentState extends State<_MatchContent>
       context,
       match: match,
       onShowDetails: () => MatchDetailsScreen.open(context, match),
+      // An ended game has to be resumed before it can be corrected.
+      onEdit: match.endedAt != null
+          ? null
+          : (edit) =>
+                _edit(context, (m) => m.endedAt == null ? edit(m) : m),
     );
   }
 

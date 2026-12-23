@@ -81,4 +81,33 @@ void main() {
     expect(cubit.state.currentMatch!.endedAt, isNotNull);
     expect(find.text('VICTORY'), findsOneWidget);
   });
+
+  testWidgets('taps on both sides in one frame both count', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view
+      ..physicalSize = const Size(844, 390)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final cubit = MatchBoardCubit();
+    await cubit.load();
+    addTearDown(cubit.close);
+    await cubit.newRaceMatch();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BlocProvider.value(
+          value: cubit,
+          child: MatchScreen(onOpenHistory: () {}),
+        ),
+      ),
+    );
+
+    await tester.tapAt(const Offset(150, 200));
+    await tester.tapAt(const Offset(700, 200));
+    await tester.pump();
+    final match = cubit.state.currentMatch!;
+    expect(match.scoreFor('p1'), 1);
+    expect(match.scoreFor('p2'), 1);
+    expect([for (final r in match.rounds) r.index], [1, 2]);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

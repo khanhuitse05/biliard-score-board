@@ -33,7 +33,11 @@ MatchModel _game(
   ],
 );
 
-Future<void> _open(WidgetTester tester, MatchModel match) async {
+Future<void> _open(
+  WidgetTester tester,
+  MatchModel match, {
+  void Function(MatchModel Function(MatchModel match) edit)? onEdit,
+}) async {
   tester.view
     ..physicalSize = _screen
     ..devicePixelRatio = 1
@@ -47,6 +51,7 @@ Future<void> _open(WidgetTester tester, MatchModel match) async {
             context,
             match: match,
             onShowDetails: () {},
+            onEdit: onEdit,
           ),
           child: const Text('Open'),
         ),
@@ -139,5 +144,79 @@ void main() {
   testWidgets('a game without played rounds says so', (tester) async {
     await _open(tester, _game(['Minh', 'Linh'], [[]]));
     expect(find.text('No rounds played yet'), findsOneWidget);
+  });
+
+  testWidgets('a finished round can be corrected, keeping its time', (
+    tester,
+  ) async {
+    var match = _game(['Minh', 'Linh'], [
+      [3, -3],
+      [5, -5],
+      [],
+    ]);
+    await _open(tester, match, onEdit: (edit) => match = edit(match));
+    await tester.tap(find.text('+3'));
+    await tester.pumpAndSettle();
+    expect(find.text('Correct round 1'), findsOneWidget);
+
+    FilledButton save() =>
+        tester.widget(find.widgetWithText(FilledButton, 'Save'));
+    expect(save().onPressed, isNull);
+    await tester.tap(find.byTooltip('Minh plus 1'));
+    await tester.pump();
+    expect(find.text('Off by +1, must add up to 0'), findsOneWidget);
+    expect(save().onPressed, isNull);
+    await tester.tap(find.byTooltip('Linh minus 1'));
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(match.scoreFor('Minh'), 9);
+    expect(match.scoreFor('Linh'), -9);
+    expect(match.rounds.first.createdAt, _start);
+    // The list shows it right away.
+    expect(find.text('+4'), findsOneWidget);
+    expect(find.text('+3'), findsNothing);
+  });
+
+  testWidgets('dismissing a correction changes nothing', (tester) async {
+    var edits = 0;
+    final match = _game(['Minh', 'Linh'], [
+      [3, -3],
+      [],
+    ]);
+    await _open(tester, match, onEdit: (_) => edits++);
+    await tester.tap(find.text('+3'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Minh plus 1'));
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(edits, 0);
+    expect(find.text('+3'), findsOneWidget);
+  });
+
+  testWidgets('rounds of an ended game cannot be corrected', (tester) async {
+    await _open(tester, _game(['Minh', 'Linh'], [[3, -3]], ended: true));
+    expect(find.text('Tap a round to correct it'), findsNothing);
+    await tester.tap(find.text('+3'));
+    await tester.pumpAndSettle();
+    expect(find.text('Correct round 1'), findsNothing);
+  });
+
+  testWidgets('correcting a round with many players fits a small screen', (
+    tester,
+  ) async {
+    await _open(
+      tester,
+      _game([for (var i = 1; i <= 9; i++) 'Long name no. $i'], [
+        [8, for (var i = 1; i < 9; i++) -1],
+        [],
+      ]),
+      onEdit: (_) {},
+    );
+    await tester.tap(find.text('+8'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Save').hitTestable(), findsOneWidget);
   });
 }

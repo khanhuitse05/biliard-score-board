@@ -201,17 +201,18 @@ void main() {
     expect(prefs.getString('match_game2'), contains('1234'));
   });
 
-  test('the last 100 games are kept', () async {
+  test('only the latest games are kept once storage is full', () async {
     final cubit = await _start(
-      _saved([for (var i = 1; i <= 100; i++) _game(i)]),
+      _saved([for (var i = 1; i <= maxMatchHistory; i++) _game(i)]),
     );
+    expect(cubit.state.matches, hasLength(maxMatchHistory));
     await cubit.newMatch();
-    expect(cubit.state.matches, hasLength(100));
+    expect(cubit.state.matches, hasLength(maxMatchHistory));
 
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.containsKey('match_game1'), isFalse);
     final restarted = await _start();
-    expect(restarted.state.matches, hasLength(100));
+    expect(restarted.state.matches, hasLength(maxMatchHistory));
     expect(_ids(restarted).first, 'game2');
   });
 

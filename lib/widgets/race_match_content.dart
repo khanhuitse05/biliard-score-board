@@ -123,6 +123,10 @@ class _RaceMatchContentState extends State<RaceMatchContent> {
     context.read<MatchBoardCubit>().updateMatch(updated);
   }
 
+  /// Two taps can land in one frame, before this widget gets the new match.
+  MatchModel _latestMatch(BuildContext context) =>
+      context.read<MatchBoardCubit>().state.currentMatch!;
+
   void _onPlayerTap(BuildContext context, Player player) {
     if (_isLocked) {
       showToast(context, 'Screen locked');
@@ -130,6 +134,7 @@ class _RaceMatchContentState extends State<RaceMatchContent> {
       return;
     }
 
+    final match = _latestMatch(context);
     final winner = match.raceWinner;
     if (winner != null) {
       return;
@@ -176,6 +181,7 @@ class _RaceMatchContentState extends State<RaceMatchContent> {
       return;
     }
 
+    final match = _latestMatch(context);
     final currentScore = match.scoreFor(player.id);
     if (currentScore <= 0) return;
 

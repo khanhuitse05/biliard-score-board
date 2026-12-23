@@ -154,8 +154,8 @@ This app is a simple score-keeper for billiard/pool matches.
 |-------|-------|
 | First Name | Khanh |
 | Last Name | To |
-| Email | khanhuitse05@gmail.com |
-| Phone | +84387683000 |
+| Email | *(kept in App Store Connect, not in this public repo)* |
+| Phone | *(kept in App Store Connect, not in this public repo)* |
 
 ---
 

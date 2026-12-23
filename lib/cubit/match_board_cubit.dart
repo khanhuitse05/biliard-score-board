@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -20,7 +21,9 @@ String _gameKey(String id) => 'match_$id';
 const _oldGamesKey = 'matches';
 const _oldDamagedKey = 'matches_damaged';
 
-const int maxMatchHistory = 100;
+/// The leaderboard only counts saved games, so this is as many as storage can
+/// take. A long game is about 14 KB, and browsers allow around 5 MB in total.
+const int maxMatchHistory = kIsWeb ? 250 : 500;
 
 /// What it takes to undo deleting a game: where it was in the list, and the
 /// new game that took its place if it was on the board.

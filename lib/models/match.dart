@@ -486,6 +486,26 @@ class MatchModel {
     return 0;
   }
 
+  /// Corrects the points of the round with [index], given by player id. Its
+  /// times stay, so the clock does not move.
+  MatchModel withRoundScores(int index, Map<String, int> scores) => copyWith(
+    rounds: [
+      for (final round in rounds)
+        if (round.index != index)
+          round
+        else
+          RoundModel(
+            index: round.index,
+            createdAt: round.createdAt,
+            changedAt: round.changedAt,
+            entries: [
+              for (final MapEntry(key: id, value: delta) in scores.entries)
+                RoundEntry(playerId: id, delta: delta),
+            ],
+          ),
+    ],
+  );
+
   RoundModel? get currentRound =>
       rounds.isEmpty ? null : rounds.last;
 

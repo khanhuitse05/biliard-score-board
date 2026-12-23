@@ -1,5 +1,5 @@
 app_identifier("com.pingak9.scoreboard") # The bundle identifier of your app
-# apple_id("jimmy.to.goldenowl@gmail.com") # Your Apple email address
+# apple_id("you@example.com") # Your Apple email address
 team_id("N8L3QK9894") # Developer Portal Team ID
 # https://appstoreconnect.apple.com/WebObjects/iTunesConnect.woa/ra/user/detail
 # search contentProviderId

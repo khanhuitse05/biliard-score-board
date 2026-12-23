@@ -115,12 +115,9 @@ puts "→ Apple App ID: #{apple_app_id}"
 
 puts "\n🧪 Setting up Internal TestFlight group…"
 
-group_name = "Erin QA"
-tester_emails = [
-  "nicole.graham@erinliving.com",
-  "nic.martin@erinliving.com",
-  "jerome.soulas@erinliving.com",
-]
+group_name = ENV.fetch("TESTFLIGHT_GROUP", "Internal QA")
+# This repo is public, so testers are named in fastlane/.env only.
+tester_emails = ENV.fetch("TESTER_EMAILS", "").split(",").map(&:strip).reject(&:empty?)
 
 # Fetch existing groups
 existing_groups = app.get_beta_groups
