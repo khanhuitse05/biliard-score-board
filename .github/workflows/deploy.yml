@@ -35,6 +35,9 @@ jobs:
       - name: Analyze code
         run: flutter analyze
 
+      - name: Run tests
+        run: flutter test
+
       - name: Configure GitHub Pages
         id: pages
         uses: actions/configure-pages@v5

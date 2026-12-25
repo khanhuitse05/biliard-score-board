@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:auto_size_text/auto_size_text.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +7,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../cubit/match_board_cubit.dart';
 import '../cubit/match_board_state.dart';
+import '../models/default_player.dart';
 import '../models/match.dart';
 import '../models/player.dart';
 import '../models/round.dart';
@@ -92,6 +92,7 @@ class _MatchContentState extends State<_MatchContent>
     _errorFlashAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(parent: _errorFlashController, curve: Curves.easeInOut),
     );
+    _cheerOpenRound();
   }
 
   @override
@@ -104,6 +105,9 @@ class _MatchContentState extends State<_MatchContent>
     if (widget.match.id != oldWidget.match.id) {
       _stopCheering();
       _isLocked = false;
+      _cheerOpenRound();
+    } else if (oldWidget.match.endedAt != null && match.endedAt == null) {
+      _cheerOpenRound();
     }
   }
 
@@ -156,23 +160,25 @@ class _MatchContentState extends State<_MatchContent>
   }
 
   void _cheer(RoundModel round) {
-    final best = round.entries.fold(0, (max, e) => math.max(max, e.delta));
-    if (best == 0) return;
-    setState(() {
-      _cheeringIds = {
-        for (final e in round.entries)
-          if (e.delta == best) e.playerId,
-      };
-    });
+    final winners = round.topScorerIds;
+    if (winners.isEmpty) return;
+    setState(() => _cheeringIds = winners);
   }
 
   /// Waits a moment before cheering, since scores also pass through balanced
   /// totals while they are still being entered.
   void _scheduleCheer(RoundModel round) {
+    _cheerTimer?.cancel();
     if (round.roundTotal != 0) return;
     _cheerTimer = Timer(const Duration(milliseconds: 700), () {
       if (mounted) _cheer(round);
     });
+  }
+
+  /// For a round that was already balanced when its game was opened or resumed,
+  /// since no score change will come to start the cheer.
+  void _cheerOpenRound() {
+    if (_currentRoundHasChanges) _scheduleCheer(match.rounds.last);
   }
 
   void _showEndedToast(BuildContext context) => showToast(
@@ -345,6 +351,28 @@ class _MatchContentState extends State<_MatchContent>
       match.endedAt == null &&
       match.rounds.isNotEmpty &&
       match.rounds.last.entries.any((e) => e.delta != 0);
+
+  /// The winner to celebrate, from the moment their tile cheers. When tied,
+  /// the slogan is from the first of them on the board who has one.
+  RoundWinner? get _winner {
+    if (_cheeringIds.isEmpty || match.rounds.isEmpty) return null;
+    final round = match.rounds.last;
+    final winners = [
+      for (final player in match.players)
+        if (round.topScorerIds.contains(player.id)) player,
+    ];
+    if (winners.isEmpty) return null;
+    final defaultPlayers = context.read<MatchBoardCubit>().state.defaultPlayers;
+    return (
+      names: winners.length > 2
+          ? '${winners.first.name} & ${winners.length - 1} others'
+          : winners.map((p) => p.name).join(' & '),
+      points: round.totalForPlayer(winners.first.id),
+      slogan: winners
+          .map((p) => defaultPlayers.sloganOf(p.name))
+          .firstWhere((slogan) => slogan.isNotEmpty, orElse: () => ''),
+    );
+  }
 
   void _onBalancePillTap() {
     if (!_currentRoundHasChanges) {
@@ -537,7 +565,10 @@ class _MatchContentState extends State<_MatchContent>
   @override
   Widget build(BuildContext context) {
     final players = match.players;
-    final isNarrow = MediaQuery.sizeOf(context).width < 520;
+    final size = MediaQuery.sizeOf(context);
+    // Too narrow for the pill to fit between the buttons. It goes below them
+    // sooner on a tall screen, which has more room there.
+    final isNarrow = size.width < (size.height > 500 ? 650 : 520);
     return Scaffold(
       body: Stack(
         children: [
@@ -672,6 +703,7 @@ class _MatchContentState extends State<_MatchContent>
       roundTotal: _currentRoundTotal,
       hasChanges: _currentRoundHasChanges,
       isCountingDown: _isCountingDown,
+      winner: _winner,
       onTap: _onBalancePillTap,
     );
   }

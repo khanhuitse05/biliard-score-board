@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:score_board/cubit/match_board_cubit.dart';
 import 'package:score_board/models/color.dart';
+import 'package:score_board/models/default_player.dart';
 import 'package:score_board/models/play_session.dart';
 import 'package:score_board/models/round.dart';
 import 'package:score_board/screens/leaderboard_screen.dart';
@@ -18,11 +19,13 @@ import 'package:score_board/widgets/player_dialog.dart';
 import 'package:score_board/widgets/round_history_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'no_joiners.dart';
+
 const _notch = EdgeInsets.fromLTRB(59, 0, 59, 21);
 const _screen = Size(844, 390);
 
 Future<MatchBoardCubit> _pumpBoard(WidgetTester tester) async {
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues(noJoiners);
   tester.view
     ..physicalSize = _screen
     ..devicePixelRatio = 1
@@ -118,13 +121,6 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.textContaining('DIFF'), findsNothing);
-    expect(
-      find.descendant(
-        of: find.byType(BalancePill),
-        matching: find.byIcon(Icons.check_circle_rounded),
-      ),
-      findsOneWidget,
-    );
     expect(_tileWidget(tester, 0).cheering, isFalse);
 
     await tester.pump(const Duration(milliseconds: 500));
@@ -136,6 +132,164 @@ void main() {
     await tester.pump();
     expect(_tileWidget(tester, 0).cheering, isFalse);
     await _finishTimers(tester);
+  });
+
+  testWidgets('a balanced round shows its winner with their slogan', (
+    tester,
+  ) async {
+    final cubit = await _pumpBoard(tester);
+    await cubit.setDefaultPlayers(const [
+      DefaultPlayer('player 1', slogan: 'Slogan one'),
+      DefaultPlayer('Player 2'),
+    ]);
+    final lock = tester.getRect(find.byType(LockButton));
+    Finder inPill(Finder finder) =>
+        find.descendant(of: find.byType(BalancePill), matching: finder);
+
+    await tester.tap(_tile(0));
+    await tester.tap(_tile(1), buttons: 2);
+    await tester.pump();
+    // The scores may still be changing, so it is too early to celebrate.
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(inPill(find.byType(Text)), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(inPill(find.text('Slogan one')), findsOneWidget);
+    expect(inPill(find.text('Player 1 +1')), findsOneWidget);
+    expect(tester.getRect(find.byType(LockButton)), lock);
+
+    // Player 2 wins now, and has no slogan.
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(_tile(0), buttons: 2);
+      await tester.tap(_tile(1));
+    }
+    await tester.pump();
+    expect(find.text('Slogan one'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(inPill(find.text('Player 2 +1')), findsOneWidget);
+    expect(
+      inPill(
+        find.byWidgetPredicate(
+          (w) => w is Text && balancedTexts.contains(w.data),
+        ),
+      ),
+      findsOneWidget,
+    );
+    await _finishTimers(tester);
+  });
+
+  testWidgets('the winner still shows after a restart or a resume', (
+    tester,
+  ) async {
+    final cubit = await _pumpBoard(tester);
+    await tester.tap(_tile(0));
+    await tester.tap(_tile(1), buttons: 2);
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox());
+
+    final reopened = MatchBoardCubit();
+    addTearDown(reopened.close);
+    await reopened.load();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BlocProvider.value(
+          value: reopened,
+          child: MatchScreen(onOpenHistory: () {}),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(find.text('Player 1 +1'), findsOneWidget);
+    expect(_tileWidget(tester, 0).cheering, isTrue);
+
+    final id = cubit.state.currentMatch!.id;
+    await reopened.editMatch(id, (m) => m.ended(DateTime.now()));
+    await tester.pump();
+    expect(find.text('Player 1 +1'), findsNothing);
+    await reopened.editMatch(id, (m) => m.resumed(DateTime.now()));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(find.text('Player 1 +1'), findsOneWidget);
+    await _finishTimers(tester);
+  });
+
+  // The last is a phone on its side, where the badge stays in the top bar.
+  for (final size in const [
+    Size(320, 640),
+    Size(375, 667),
+    Size(540, 900),
+    Size(568, 320),
+  ]) {
+    testWidgets('tied winners share a readable badge at $size', (tester) async {
+      final cubit = await _pumpBoard(tester);
+      tester.view
+        ..physicalSize = size
+        ..padding = FakeViewPadding.zero;
+      const longName = 'WWWWWWWWWWWWWWWW';
+      await cubit.setDefaultPlayers([
+        DefaultPlayer(longName, slogan: 'W' * 12, inNewGame: true),
+        const DefaultPlayer('Bino', inNewGame: true),
+        const DefaultPlayer('Damy', inNewGame: true),
+      ]);
+      await cubit.newMatch();
+      await tester.pump();
+
+      Future<void> celebrate() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 800));
+        await tester.pump(const Duration(milliseconds: 700));
+        expect(tester.takeException(), isNull);
+        final slogan = tester.getRect(find.text('W' * 12));
+        expect(slogan.left, greaterThanOrEqualTo(0));
+        expect(slogan.right, lessThanOrEqualTo(size.width));
+      }
+
+      await tester.tap(_tile(0));
+      await tester.tap(_tile(1));
+      await tester.tap(_tile(2), buttons: 2);
+      await tester.tap(_tile(2), buttons: 2);
+      await celebrate();
+      final height = tester.getRect(find.text('W' * 12)).height;
+      expect(find.text('$longName & Bino +1'), findsOneWidget);
+
+      // A longer line of names does not make the slogan any smaller.
+      await cubit.editMatch(
+        cubit.state.currentMatch!.id,
+        (m) => m.copyWith(
+          players: [
+            for (final p in m.players)
+              p.name == 'Bino' ? p.copyWith(name: 'M' * 16) : p,
+          ],
+        ),
+      );
+      await tester.pump();
+      expect(tester.getRect(find.text('W' * 12)).height, height);
+      await _finishTimers(tester);
+    });
+  }
+
+  testWidgets('three tied winners are counted, not all named', (tester) async {
+    final cubit = await _pumpBoard(tester);
+    await cubit.setDefaultPlayers([
+      for (final name in ['Bino', 'Damy', 'James', 'Nát'])
+        DefaultPlayer(name, inNewGame: true),
+    ]);
+    await cubit.newMatch();
+    await tester.pump();
+    for (var i = 0; i < 3; i++) {
+      await tester.tap(_tile(i));
+      await tester.tap(_tile(3), buttons: 2);
+    }
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(find.text('Bino & 2 others +1'), findsOneWidget);
+    await _finishTimers(tester);
+  });
+
+  test('no random text is listed twice', () {
+    expect(balancedTexts.toSet(), hasLength(balancedTexts.length));
   });
 
   testWidgets('taps in quick succession all count', (tester) async {
@@ -405,17 +559,18 @@ void main() {
     await _addPlayer(tester, 'Damy');
     expect(colors().toSet(), hasLength(3));
 
-    // All nine suggested names can play at once.
+    // As many players as there are colors can play at once.
+    final count = kPlayerColors.length;
     await cubit.setDefaultPlayers([
-      for (final p in cubit.state.defaultPlayers) p.copyWith(inNewGame: true),
+      for (var i = 0; i < count; i++) DefaultPlayer('P$i', inNewGame: true),
     ]);
     await cubit.newMatch();
-    expect(colors().toSet(), hasLength(9));
+    expect(colors().toSet(), hasLength(count));
     expect(
       cubit.state.currentMatch!.players
           .map((p) => playerChartColor(p.color))
           .toSet(),
-      hasLength(9),
+      hasLength(count),
     );
     await _finishTimers(tester);
   });
@@ -777,9 +932,7 @@ void main() {
         players: [
           for (final p in match.players)
             p.copyWith(
-              sessions: [
-                PlaySession(checkIn: match.createdAt.subtract(ago)),
-              ],
+              sessions: [PlaySession(checkIn: match.createdAt.subtract(ago))],
             ),
         ],
         rounds: [
@@ -826,9 +979,7 @@ void main() {
     // Left for long, it does ask.
     await returnAfter(cubit, const Duration(hours: 3));
     final match = cubit.state.currentMatch!;
-    await cubit.updateMatch(
-      match.copyWith(endedAt: match.lastScoredAt),
-    );
+    await cubit.updateMatch(match.copyWith(endedAt: match.lastScoredAt));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Resume game'));
     await tester.pumpAndSettle();
@@ -954,7 +1105,9 @@ void main() {
     // Both shares of the table, and both results.
     expect(find.text(r'-$60'), findsNWidgets(4));
 
-    await tester.ensureVisible(find.byTooltip(RegExp('^Add a charge for')).first);
+    await tester.ensureVisible(
+      find.byTooltip(RegExp('^Add a charge for')).first,
+    );
     await tester.tap(find.byTooltip(RegExp('^Add a charge for')).first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Meal'));

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 class RoundEntry {
   RoundEntry({
     required this.playerId,
@@ -74,5 +76,16 @@ class RoundModel {
 
   int get roundTotal =>
       entries.fold<int>(0, (sum, e) => sum + e.delta);
+
+  /// Who gained the most this round. Several when tied, none when nobody
+  /// gained.
+  Set<String> get topScorerIds {
+    final best = entries.fold(0, (max, e) => math.max(max, e.delta));
+    return {
+      if (best > 0)
+        for (final e in entries)
+          if (e.delta == best) e.playerId,
+    };
+  }
 }
 

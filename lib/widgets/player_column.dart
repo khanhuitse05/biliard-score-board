@@ -155,32 +155,39 @@ class _PlayerColumnState extends State<PlayerColumn>
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 280),
                     transitionBuilder: (child, animation) {
-                      final isCurrent = child.key is ValueKey<int> &&
+                      final isCurrent =
+                          child.key is ValueKey<int> &&
                           (child.key as ValueKey<int>).value == widget.score;
 
-                      final inOffset = Tween<Offset>(
-                        begin: Offset(0.0, _isScoreIncreasing ? 0.6 : -0.6),
-                        end: Offset.zero,
-                      ).animate(CurvedAnimation(
-                        parent: animation,
-                        curve: Curves.easeOutCubic,
-                      ));
+                      final inOffset =
+                          Tween<Offset>(
+                            begin: Offset(0.0, _isScoreIncreasing ? 0.6 : -0.6),
+                            end: Offset.zero,
+                          ).animate(
+                            CurvedAnimation(
+                              parent: animation,
+                              curve: Curves.easeOutCubic,
+                            ),
+                          );
 
-                      final outOffset = Tween<Offset>(
-                        begin: Offset(0.0, _isScoreIncreasing ? -0.6 : 0.6),
-                        end: Offset.zero,
-                      ).animate(CurvedAnimation(
-                        parent: animation,
-                        curve: Curves.easeInCubic,
-                      ));
+                      final outOffset =
+                          Tween<Offset>(
+                            begin: Offset(0.0, _isScoreIncreasing ? -0.6 : 0.6),
+                            end: Offset.zero,
+                          ).animate(
+                            CurvedAnimation(
+                              parent: animation,
+                              curve: Curves.easeInCubic,
+                            ),
+                          );
 
-                      final scale = Tween<double>(
-                        begin: 0.85,
-                        end: 1.0,
-                      ).animate(CurvedAnimation(
-                        parent: animation,
-                        curve: Curves.easeOutBack,
-                      ));
+                      final scale = Tween<double>(begin: 0.85, end: 1.0)
+                          .animate(
+                            CurvedAnimation(
+                              parent: animation,
+                              curve: Curves.easeOutBack,
+                            ),
+                          );
 
                       return SlideTransition(
                         position: isCurrent ? inOffset : outOffset,
@@ -221,99 +228,118 @@ class _PlayerColumnState extends State<PlayerColumn>
               left: 12 + insets.left,
               right: 12 + insets.right,
               bottom: 8 + insets.bottom,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: AutoSizeText(
-                      widget.player.name,
-                      maxLines: 1,
-                      minFontSize: 14,
-                      maxFontSize: 28,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white.withValues(
-                          alpha: checkedOut ? 0.6 : 0.95,
+              child: LayoutBuilder(
+                builder: (context, constraints) => Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: AutoSizeText(
+                        widget.player.name,
+                        maxLines: 1,
+                        minFontSize: 14,
+                        maxFontSize: 28,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withValues(
+                            alpha: checkedOut ? 0.6 : 0.95,
+                          ),
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
                         ),
-                        fontSize: 28,
-                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                  ),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 250),
-                    transitionBuilder: (child, animation) {
-                      return ScaleTransition(
-                        scale: CurvedAnimation(
-                          parent: animation,
-                          curve: Curves.easeOutBack,
-                        ),
-                        child: FadeTransition(opacity: animation, child: child),
-                      );
-                    },
-                    child: checkedOut
-                        ? const Padding(
-                            key: ValueKey('checked_out'),
-                            padding: EdgeInsets.only(left: 8),
-                            child: _OutBadge(),
-                          )
-                        : lastDeltaText == null
-                        ? const SizedBox.shrink(key: ValueKey('empty_delta'))
-                        : Padding(
-                            key: ValueKey<String>(lastDeltaText),
-                            padding: const EdgeInsets.only(left: 8),
-                            child: AnimatedBuilder(
-                              animation: _flickerAnimation,
-                              builder: (context, child) {
-                                return Opacity(
-                                  opacity: widget.isRoundInvalid
-                                      ? _flickerAnimation.value
-                                      : 1.0,
-                                  child: child,
-                                );
-                              },
-                              child: Container(
-                                height: 34,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(
-                                    color: badgeBorderColor,
-                                    width: 1.5,
-                                  ),
-                                ),
-                                alignment: Alignment.center,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  spacing: 4,
-                                  children: [
-                                    if (widget.cheering)
-                                      const Icon(
-                                        Icons.emoji_events_rounded,
-                                        color: kCheerGold,
-                                        size: 20,
+                    // Leaves some room for the name on a very narrow tile.
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: constraints.maxWidth * 0.7,
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 250),
+                          transitionBuilder: (child, animation) {
+                            return ScaleTransition(
+                              scale: CurvedAnimation(
+                                parent: animation,
+                                curve: Curves.easeOutBack,
+                              ),
+                              child: FadeTransition(
+                                opacity: animation,
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: checkedOut
+                              ? const Padding(
+                                  key: ValueKey('checked_out'),
+                                  padding: EdgeInsets.only(left: 8),
+                                  child: _OutBadge(),
+                                )
+                              : lastDeltaText == null
+                              ? const SizedBox.shrink(
+                                  key: ValueKey('empty_delta'),
+                                )
+                              : Padding(
+                                  key: ValueKey<String>(lastDeltaText),
+                                  padding: const EdgeInsets.only(left: 8),
+                                  child: AnimatedBuilder(
+                                    animation: _flickerAnimation,
+                                    builder: (context, child) {
+                                      return Opacity(
+                                        opacity: widget.isRoundInvalid
+                                            ? _flickerAnimation.value
+                                            : 1.0,
+                                        child: child,
+                                      );
+                                    },
+                                    child: Container(
+                                      height: 34,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
                                       ),
-                                    Text(
-                                      lastDeltaText,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.bold,
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures()
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.2,
+                                        ),
+                                        borderRadius: BorderRadius.circular(18),
+                                        border: Border.all(
+                                          color: badgeBorderColor,
+                                          width: 1.5,
+                                        ),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        spacing: 4,
+                                        children: [
+                                          if (widget.cheering)
+                                            const Icon(
+                                              Icons.emoji_events_rounded,
+                                              color: kCheerGold,
+                                              size: 20,
+                                            ),
+                                          Text(
+                                            lastDeltaText,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 18,
+                                              fontWeight: FontWeight.bold,
+                                              fontFeatures: [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
                                         ],
                                       ),
                                     ),
-                                  ],
+                                  ),
                                 ),
-                              ),
-                            ),
-                          ),
-                  ),
-                ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             Positioned.fill(child: CheerOverlay(active: widget.cheering)),
@@ -324,8 +350,9 @@ class _PlayerColumnState extends State<PlayerColumn>
   }
 
   /// Dark and nearly gray, with a hint of the player's own color.
-  Color _checkedOutColor(Color color) =>
-      HSLColor.fromColor(color).withSaturation(0.08).withLightness(0.2).toColor();
+  Color _checkedOutColor(Color color) => HSLColor.fromColor(
+    color,
+  ).withSaturation(0.08).withLightness(0.2).toColor();
 }
 
 class _OutBadge extends StatelessWidget {

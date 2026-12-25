@@ -7,11 +7,16 @@ import 'package:score_board/screens/default_players_screen.dart';
 import 'package:score_board/screens/match_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'no_joiners.dart';
+
 const _three = [
   DefaultPlayer('Bino', inNewGame: true),
   DefaultPlayer('Damy'),
   DefaultPlayer('James', inNewGame: true),
 ];
+
+final _nameField = find.byType(TextField).first;
+final _sloganField = find.byType(TextField).last;
 
 Future<MatchBoardCubit> _load() async {
   final cubit = MatchBoardCubit();
@@ -28,7 +33,7 @@ List<String> _playing(MatchBoardCubit cubit) =>
 
 void main() {
   group('new games', () {
-    setUp(() => SharedPreferences.setMockInitialValues({}));
+    setUp(() => SharedPreferences.setMockInitialValues(noJoiners));
 
     test('start with the ticked players, in order', () async {
       final cubit = await _load();
@@ -83,10 +88,31 @@ void main() {
     expect(cubit.state.defaultPlayers, initialDefaultPlayers);
   });
 
+  test('slogans survive a restart, even when cleared', () async {
+    SharedPreferences.setMockInitialValues({});
+    final cubit = await _load();
+    await cubit.setDefaultPlayers(const [
+      DefaultPlayer('Khá'),
+      DefaultPlayer('Tèo', slogan: 'Hehe'),
+    ]);
+    final players = (await _load()).state.defaultPlayers;
+    expect(players.map((p) => p.slogan), ['', 'Hehe']);
+  });
+
+  test('a list saved before slogans gets the initial ones', () async {
+    SharedPreferences.setMockInitialValues({
+      'default_players':
+          '[{"name":"Bino","inNewGame":true},{"name":"Tèo","inNewGame":false}]',
+    });
+    final players = (await _load()).state.defaultPlayers;
+    expect(players.map((p) => p.slogan), ['Của thầy', '']);
+    expect(players.first.inNewGame, isTrue);
+  });
+
   group('edit screen', () {
     // Opens the screen the way a user does: from the edit player dialog.
     Future<MatchBoardCubit> open(WidgetTester tester) async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues(noJoiners);
       tester.view
         ..physicalSize = const Size(844, 390)
         ..devicePixelRatio = 1;
@@ -144,18 +170,18 @@ void main() {
       await tester.pumpAndSettle();
       FilledButton save() => tester.widget(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(Dialog),
           matching: find.byType(FilledButton),
         ),
       );
       expect(save().onPressed, isNull);
 
-      await tester.enterText(find.byType(TextField), 'bino ');
+      await tester.enterText(_nameField, 'bino ');
       await tester.pump();
       expect(find.text('Already in the list'), findsOneWidget);
       expect(save().onPressed, isNull);
 
-      await tester.enterText(find.byType(TextField), 'Tèo');
+      await tester.enterText(_nameField, 'Tèo');
       await tester.pump();
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
@@ -175,11 +201,55 @@ void main() {
       await swipe(tester, 'Bino');
       await tester.tap(find.text('Edit'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), 'Bin');
+      await tester.enterText(_nameField, 'Bin');
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pump();
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(_names(cubit), ['Bin', 'James', 'Damy']);
       expect(cubit.state.defaultPlayers.first.inNewGame, isTrue);
+    });
+
+    testWidgets('edits and clears a slogan', (tester) async {
+      final cubit = await open(tester);
+      Future<void> save(String slogan) async {
+        await swipe(tester, 'Bino');
+        await tester.tap(find.text('Edit'));
+        await tester.pumpAndSettle();
+        await tester.enterText(_sloganField, slogan);
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+      }
+
+      await save(' Của thầy ');
+      expect(cubit.state.defaultPlayers.first.name, 'Bino');
+      expect(cubit.state.defaultPlayers.first.slogan, 'Của thầy');
+      expect(find.text('Của thầy'), findsOneWidget);
+      await swipe(tester, 'Bino');
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      expect(find.text('8/$maxSloganLength'), findsOneWidget);
+      await tester.tap(find.byTooltip('Clear slogan'));
+      await tester.pump();
+      expect(find.byTooltip('Clear slogan'), findsNothing);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(cubit.state.defaultPlayers.first.slogan, '');
+      expect(find.text('Của thầy'), findsNothing);
+    });
+
+    testWidgets('the name popup fits above a landscape keyboard', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.tap(find.text('Add name'));
+      await tester.pumpAndSettle();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 210);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      for (final finder in [find.text('Add'), _nameField, _sloganField]) {
+        expect(tester.getRect(finder).bottom, lessThanOrEqualTo(180));
+      }
     });
 
     testWidgets('deletes, and can undo', (tester) async {

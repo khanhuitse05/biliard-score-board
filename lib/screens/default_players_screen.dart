@@ -49,18 +49,23 @@ class _DefaultPlayersScreenState extends State<DefaultPlayersScreen> {
 
   Future<void> _add() async {
     _setOpen(null);
-    final name = await _askForName(context, _latest);
-    if (name == null || !mounted) return;
-    _cubit.setDefaultPlayers([..._latest, DefaultPlayer(name)]);
+    final entry = await _askForName(context, _latest);
+    if (entry == null || !mounted) return;
+    _cubit.setDefaultPlayers([
+      ..._latest,
+      DefaultPlayer(entry.name, slogan: entry.slogan),
+    ]);
   }
 
-  Future<void> _rename(DefaultPlayer player) async {
+  Future<void> _edit(DefaultPlayer player) async {
     _setOpen(null);
-    final name = await _askForName(context, _latest, editing: player);
-    if (name == null || !mounted) return;
+    final entry = await _askForName(context, _latest, editing: player);
+    if (entry == null || !mounted) return;
     _cubit.setDefaultPlayers([
       for (final p in _latest)
-        p.name == player.name ? p.copyWith(name: name) : p,
+        p.name == player.name
+            ? p.copyWith(name: entry.name, slogan: entry.slogan)
+            : p,
     ]);
   }
 
@@ -191,7 +196,7 @@ class _DefaultPlayersScreenState extends State<DefaultPlayersScreen> {
                   }
                 },
                 onToggle: () => _toggle(player),
-                onEdit: () => _rename(player),
+                onEdit: () => _edit(player),
                 onDelete: () => _delete(player),
               );
             },
@@ -305,20 +310,39 @@ class _NameRow extends StatelessWidget {
               _SeatBadge(seat: player.inNewGame ? index : null),
               const SizedBox(width: 14),
               Expanded(
-                child: Row(
-                  spacing: 12,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        player.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 18),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        spacing: 12,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              player.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 18),
+                            ),
+                          ),
+                          // A race is between the first two.
+                          if (player.inNewGame && index < 2) const _RaceTag(),
+                        ],
                       ),
-                    ),
-                    // A race is between the first two.
-                    if (player.inNewGame && index < 2) const _RaceTag(),
-                  ],
+                      if (player.slogan.isNotEmpty)
+                        Text(
+                          player.slogan,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 13,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -403,14 +427,17 @@ class _RaceTag extends StatelessWidget {
 bool _isTaken(String name, List<DefaultPlayer> players) =>
     players.any((p) => p.name.toLowerCase() == name.toLowerCase());
 
-/// Asks for a name that is not in [players] yet, other than [editing] itself.
-/// Resolves to null when dismissed.
-Future<String?> _askForName(
+/// What the name dialog asks for. The slogan is empty when left out.
+typedef _NameEntry = ({String name, String slogan});
+
+/// Asks for a name that is not in [players] yet, other than [editing] itself,
+/// and an optional slogan. Resolves to null when dismissed.
+Future<_NameEntry?> _askForName(
   BuildContext context,
   List<DefaultPlayer> players, {
   DefaultPlayer? editing,
 }) {
-  return showDialog<String>(
+  return showDialog<_NameEntry>(
     context: context,
     builder: (_) => _NameDialog(
       editing: editing,
@@ -434,10 +461,14 @@ class _NameDialog extends StatefulWidget {
 
 class _NameDialogState extends State<_NameDialog> {
   late final _controller = TextEditingController(text: widget.editing?.name);
+  late final _sloganController = TextEditingController(
+    text: widget.editing?.slogan,
+  );
 
   @override
   void dispose() {
     _controller.dispose();
+    _sloganController.dispose();
     super.dispose();
   }
 
@@ -448,47 +479,150 @@ class _NameDialogState extends State<_NameDialog> {
   void _save() {
     if (!_canSave) return;
     HapticFeedback.selectionClick();
-    Navigator.of(context).pop(_name);
+    Navigator.of(
+      context,
+    ).pop((name: _name, slogan: _sloganController.text.trim()));
   }
 
   @override
   Widget build(BuildContext context) {
-    final isEdit = widget.editing != null;
-    return ValueListenableBuilder(
-      valueListenable: _controller,
-      builder: (context, _, _) => AlertDialog(
-        // Little room is left above the keyboard in landscape, so the field
-        // label doubles as the title.
-        scrollable: true,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 8),
-        contentPadding: const EdgeInsets.fromLTRB(24, 20, 24, 4),
-        actionsPadding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-        content: TextField(
-          controller: _controller,
-          autofocus: true,
-          maxLength: maxPlayerNameLength,
-          textCapitalization: TextCapitalization.words,
-          textInputAction: TextInputAction.done,
-          // Keeps the keyboard open when the name cannot be saved.
-          onEditingComplete: _save,
-          decoration: InputDecoration(
-            labelText: isEdit ? 'Edit name' : 'New name',
-            border: const OutlineInputBorder(),
-            counterText: '',
-            errorText: _isTaken(_name, widget.others)
-                ? 'Already in the list'
-                : null,
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: ListenableBuilder(
+          listenable: Listenable.merge([_controller, _sloganController]),
+          builder: (context, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _buildBar(),
+              // Only this part gives way to the keyboard, which leaves little
+              // room in landscape.
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      const Divider(height: 1),
+                      _buildField(
+                        controller: _controller,
+                        icon: Icons.person_outline_rounded,
+                        label: 'Name',
+                        maxLength: maxPlayerNameLength,
+                        autofocus: true,
+                        capitalization: TextCapitalization.words,
+                        action: TextInputAction.next,
+                        errorText: _isTaken(_name, widget.others)
+                            ? 'Already in the list'
+                            : null,
+                      ),
+                      const Divider(height: 1),
+                      _buildField(
+                        controller: _sloganController,
+                        icon: Icons.chat_bubble_outline_rounded,
+                        label: 'Slogan (optional)',
+                        maxLength: maxSloganLength,
+                        capitalization: TextCapitalization.sentences,
+                        action: TextInputAction.done,
+                        // Keeps the keyboard open when the name cannot be
+                        // saved.
+                        onEditingComplete: _save,
+                        onClear: _sloganController.clear,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        actions: [
+      ),
+    );
+  }
+
+  Widget _buildBar() {
+    final isEdit = widget.editing != null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 12, 4),
+      child: Row(
+        children: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Cancel'),
+          ),
+          Expanded(
+            child: Text(
+              isEdit ? 'Edit name' : 'New name',
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 17),
+            ),
           ),
           FilledButton(
             onPressed: _canSave ? _save : null,
             child: Text(isEdit ? 'Save' : 'Add'),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildField({
+    required TextEditingController controller,
+    required IconData icon,
+    required String label,
+    required int maxLength,
+    required TextCapitalization capitalization,
+    required TextInputAction action,
+    bool autofocus = false,
+    String? errorText,
+    VoidCallback? onEditingComplete,
+    VoidCallback? onClear,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(left: 20, right: 8),
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: colors.primary),
+          const SizedBox(width: 12),
+          Expanded(
+            // The hint is gone once there is text.
+            child: Semantics(
+              label: label,
+              child: TextField(
+                controller: controller,
+                autofocus: autofocus,
+                maxLength: maxLength,
+                textCapitalization: capitalization,
+                textInputAction: action,
+                onEditingComplete: onEditingComplete,
+                style: const TextStyle(fontSize: 17),
+                decoration: InputDecoration(
+                  hintText: label,
+                  border: InputBorder.none,
+                  counterText: '',
+                  errorText: errorText,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          ExcludeSemantics(
+            child: Text(
+              '${controller.text.characters.length}/$maxLength',
+              style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+            ),
+          ),
+          if (onClear != null && controller.text.isNotEmpty)
+            IconButton(
+              onPressed: onClear,
+              tooltip: 'Clear slogan',
+              icon: const Icon(Icons.close_rounded, size: 18),
+            )
+          else
+            const SizedBox(width: 12),
         ],
       ),
     );
