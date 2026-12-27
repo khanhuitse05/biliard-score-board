@@ -32,6 +32,32 @@ flutter analyze
 flutter test
 ```
 
+## Deploying the web app
+
+Pushing to `main` deploys to GitHub Pages through GitHub Actions. While Actions
+is disabled for this repository, upload from a Mac to Cloudflare Pages instead
+(needs Flutter and Node.js).
+
+Once, sign in and create the project:
+
+```bash
+npx wrangler@4 login
+```
+
+```bash
+npx wrangler@4 pages project create biliard-score-board --production-branch main
+```
+
+Then, for each release:
+
+```bash
+scripts/deploy_web.sh
+```
+
+To serve `score.khanhto.dev` from Cloudflare, add it under the project's **Custom
+domains** in the Cloudflare dashboard, then point its CNAME record at the
+`pages.dev` address shown there.
+
 ## Project structure
 
 | Path | Contents |
